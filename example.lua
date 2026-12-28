@@ -5,7 +5,7 @@ local library = getgenv().library
 local window = library:window({
 	title = "spectral",
 	accenttitle = "scripts", -- shown in the accent color
-	size = Vector2.new(600, 540),
+	size = Vector2.new(560, 480),
 })
 
 local legit = window:tab("legit")

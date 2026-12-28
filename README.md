@@ -11,7 +11,7 @@ local section = window:tab("combat"):section("main", "left")
 section:toggle({ name = "option", default = true, callback = print })
 ```
 
-- `library:window({ title = "spectral", accenttitle = "scripts", size = Vector2.new(600, 540) })` makes a draggable window
+- `library:window({ title = "spectral", accenttitle = "scripts", size = Vector2.new(560, 480) })` makes a draggable window
 - `window:tab("combat")` adds a tab to the sidebar, `tab:subtab("general")` adds a subtab under it
 - `tab:section("main", "left")` adds a titled box to a tab or subtab, on the left or right
 - `section:toggle({ name, default, callback })` adds an on/off box, `toggle:set(true)` changes it and `toggle.value` reads it

@@ -874,7 +874,7 @@ function library:window(options)
 	options = options or {}
 
 	local theme = library.theme
-	local size = options.size or Vector2.new(600, 540)
+	local size = options.size or Vector2.new(560, 480)
 	local viewport = workspace.CurrentCamera.ViewportSize
 
 	local gui = creategui(windoworder)
