@@ -1688,12 +1688,13 @@ local function createscrolllabel(parent, position, size)
 	})
 	local label = createlabel(clip, "", "text")
 	label.Name = "value"
+	local stroke = label.UIStroke -- unloading takes it off the label while it can still be scrolling
 
 	local setscrolling = createmarquee(label, function()
 		return label.TextBounds.X - clip.AbsoluteSize.X
 	end, function(isshown, info)
 		animate(label, info, { TextTransparency = isshown and 0 or 1 })
-		animate(label.UIStroke, info, { Transparency = isshown and 0.2 or 1 })
+		animate(stroke, info, { Transparency = isshown and 0.2 or 1 })
 	end)
 
 	return label,
