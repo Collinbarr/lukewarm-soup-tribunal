@@ -8,7 +8,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/Collinbarr/lukewarm-s
 local window = getgenv().library:window()
 ```
 
-- `library:window({ size = Vector2.new(450, 580) })` makes a draggable window and returns `gui`, `frame` and `content`
+- `library:window({ title = "test window", size = Vector2.new(450, 580) })` makes a draggable window and returns `gui`, `frame`, `title` and `content`
 - right control shows or hides the ui, change it with `library.togglekey`
 - `library:toggle()` does the same from a script
 - `library:unload()` removes everything

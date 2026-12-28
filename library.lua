@@ -24,21 +24,21 @@ local library = {
 	open = true,
 	togglekey = Enum.KeyCode.RightControl,
 	theme = {
-		outline = Color3.fromRGB(10, 10, 10),
-		highlight = Color3.fromRGB(60, 60, 60),
-		border = Color3.fromRGB(40, 40, 40),
-		background = Color3.fromRGB(20, 20, 20),
+		outline = Color3.fromRGB(13, 13, 17),
+		border = Color3.fromRGB(37, 36, 41),
+		surface = Color3.fromRGB(30, 30, 34),
+		background = Color3.fromRGB(15, 14, 19),
+		accent = Color3.fromRGB(103, 77, 149),
+		text = Color3.fromRGB(224, 224, 224),
 	},
 }
 
--- window frame from the outside in: { theme color, distance from the window edge }
-local layers = {
-	{ "highlight", 1 },
-	{ "border", 2 },
-	{ "highlight", 6 },
-	{ "outline", 7 },
-	{ "background", 8 },
-}
+local titlefont = Font.new("rbxasset://fonts/families/SourceSansPro.json", Enum.FontWeight.Bold)
+local titlesize = 14
+local titleheight = 21 -- space between the window border and the inner panel
+local edge = 6 -- space between the window border and the inner panel on the other sides
+local accentheight = 2
+local contentpadding = 12
 
 local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
 local cursorimage = "rbxassetid://98950909490162" -- 64x64 with the tip in the center
@@ -73,6 +73,22 @@ local function creategui(order)
 	})
 	library.guis[#library.guis + 1] = gui
 	return gui
+end
+
+-- fills the parent, leaving the given space on each side
+local function createlayer(parent, color, left, top, right, bottom)
+	top = top or left
+	right = right or left
+	bottom = bottom or left
+
+	return create("Frame", {
+		Name = color,
+		BackgroundColor3 = library.theme[color],
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(left, top),
+		Size = UDim2.new(1, -left - right, 1, -top - bottom),
+		Parent = parent,
+	})
 end
 
 local function iswindowopen()
@@ -254,25 +270,50 @@ function library:window(options)
 		Parent = frame,
 	})
 
-	local content
-	for index, layer in layers do
-		local color, inset = layer[1], layer[2]
+	local surface = createlayer(createlayer(frame, "border", 1), "surface", 1)
 
-		content = create("Frame", {
-			Name = color,
-			BackgroundColor3 = library.theme[color],
-			BorderSizePixel = 0,
-			Position = UDim2.fromOffset(inset, inset),
-			Size = UDim2.new(1, -inset * 2, 1, -inset * 2),
-			ZIndex = index,
-			Parent = frame,
-		})
-	end
+	local title = create("TextLabel", {
+		Name = "title",
+		BackgroundTransparency = 1,
+		FontFace = titlefont,
+		Position = UDim2.fromOffset(edge + 2, 0),
+		Size = UDim2.new(1, -(edge + 2) * 2, 0, titleheight),
+		Text = options.title or "window",
+		TextColor3 = library.theme.text,
+		TextSize = titlesize,
+		TextStrokeColor3 = library.theme.outline,
+		TextStrokeTransparency = 0.5,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = surface,
+	})
+
+	local panelborder = createlayer(surface, "border", edge, titleheight, edge, edge)
+	local background = createlayer(createlayer(panelborder, "outline", 1), "background", 1)
+
+	create("Frame", {
+		Name = "accent",
+		BackgroundColor3 = library.theme.accent,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, accentheight),
+		Parent = background,
+	})
+
+	local contentoutline = createlayer(
+		background,
+		"outline",
+		contentpadding,
+		contentpadding + accentheight,
+		contentpadding,
+		contentpadding
+	)
+	local content = createlayer(createlayer(contentoutline, "border", 1), "surface", 1)
 	content.Name = "content"
 
 	local window = {
 		gui = gui,
 		frame = frame,
+		title = title,
 		content = content,
 		unlockbutton = unlockbutton,
 	}

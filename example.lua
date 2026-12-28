@@ -3,6 +3,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/Collinbarr/lukewarm-s
 local library = getgenv().library
 
 local window = library:window({
+	title = "test window",
 	size = Vector2.new(450, 580),
 })
 
