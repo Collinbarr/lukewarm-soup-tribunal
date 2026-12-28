@@ -17,17 +17,35 @@ section:toggle({ name = "option", default = true, callback = print })
 - `section:toggle({ name, default, callback })` adds an on/off box, `toggle:set(true)` changes it and `toggle.value` reads it
 - `section:slider({ name, min, max, default, step, suffix, callback })` adds a slider, `slider:set(50)` changes it and `slider.value` reads it
 - `section:button({ name, callback })` adds a button, give it 2 or 3 tables to put that many in one row: `section:button({ name = "save" }, { name = "load" })`
-- `section:colorpicker({ name, default, alpha, callback })` adds a color swatch that opens a picker, `picker:set(color, alpha)` changes it, `picker.color` and `picker.alpha` read it. alpha goes from 0, invisible, to 1, solid
+- `section:colorpicker({ name, default, alpha, callback })` adds a color swatch that opens a picker, `picker:set(color, alpha)` changes it, `picker.color` and `picker.alpha` read it. alpha goes from 0, invisible, to 1, solid, and `alpha = false` leaves it out
 - `section:dropdown({ name, items, default, callback })` adds a dropdown and `section:list({ name, items, default, rows, callback })` a scrolling list. both have `:set(item)`, `:setitems(items)` and `.value`
 - add `multi = true` to a dropdown or list to pick any number of items, then `default`, `:set`, `.value` and the callback use a list: `dropdown:set({ "head", "torso" })`
 - `section:textfield({ name, default, placeholder, callback })` adds a box to type in, the callback runs when typing ends. `field:set("text")` changes it and `field.value` reads it
+- `section:label("text")` adds a line of text, `label:set("text")` changes it
 - `toggle:settings()` puts a cog on the right of a toggle, it opens a popup you add options to like a section: `toggle:settings():toggle({ name = "setting" })`
 - right control shows or hides the ui, change it with `library.togglekey`
 - `library:toggle()` does the same from a script
 - `library:setshine(false)` turns off the moving shine, `library:setshineparts({ "accent bar", "title", "groupboxes" })` chooses what has it
 - `library:unload()` removes everything
-- `library.theme` holds the colors, change them before making a window
+- `library:settheme({ accent = Color3.fromRGB(255, 120, 40) })` recolors everything right away, `library.themecolors` lists the colors you can change
 
-assets are saved to `SpectralScripts/assets` in your executor's workspace folder the first time the library runs.
+## configs and themes
+
+- `subtab:configmenu()` fills a tab or subtab with everything for saving and loading configs, `subtab:thememenu()` does the same for themes, with a color picker for every color
+- `library:saveconfig(name)`, `library:loadconfig(name)`, `library:deleteconfig(name)` and `library:getconfigs()` do it from a script, and so do `savetheme`, `loadtheme`, `deletetheme` and `getthemes`
+- configs save every option by where it is, like `combat/general/main/option one`, so renaming or moving an option forgets its saved value. give an option `save = false` to leave it out
+- `library.games` in library.lua has the folder name of each game by place id, configs only work in games listed there
+
+```
+SpectralScripts
+  assets
+  themes
+  games
+    just a baseplate
+      configs
+      extensions
+```
+
+these folders are in your executor's workspace folder, assets are downloaded the first time the library runs. nothing uses the extensions folder yet.
 
 the font is verdana by microsoft, downloaded from the [allsky](https://github.com/AllskyTeam/allsky) repo. if that fails, the library uses roblox's built-in arimo.

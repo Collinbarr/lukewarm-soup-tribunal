@@ -103,8 +103,9 @@ for _, tab in { combat, render, environment, character } do
 	)
 end
 
-configs:subtab("configs")
-configs:subtab("theme")
+-- these fill the subtab with everything for saving and loading
+configs:subtab("configs"):configmenu()
+configs:subtab("theme"):thememenu()
 local uisettings = configs:subtab("ui settings")
 
 local shine = uisettings:section("shine", "left")

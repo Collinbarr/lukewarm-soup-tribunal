@@ -27,31 +27,45 @@ local library = {
 	shineenabled = true,
 	shineparts = { "accent bar", "title", "groupboxes" }, -- what has a shine, change it with setshineparts
 	togglekey = Enum.KeyCode.RightControl,
+	options = {}, -- every option that's saved in configs, by where it is in the ui
 	theme = {
-		outline = Color3.fromRGB(9, 9, 10),
-		border = Color3.fromRGB(53, 54, 57),
-		surface = Color3.fromRGB(33, 34, 36),
-		sidebar = Color3.fromRGB(26, 26, 28),
-		well = Color3.fromRGB(17, 17, 19), -- the sunken areas behind tabs and groupboxes
-		section = Color3.fromRGB(26, 26, 28),
 		accent = Color3.fromRGB(142, 148, 235), -- periwinkle
-		glow = Color3.fromRGB(178, 184, 255),
+		surface = Color3.fromRGB(51, 51, 52), -- the window
+		section = Color3.fromRGB(51, 51, 52), -- groupboxes and popups
+		well = Color3.fromRGB(41, 41, 42), -- the sunken areas behind tabs and groupboxes
+		control = Color3.fromRGB(34, 34, 35), -- toggles, sliders and fields
+		border = Color3.fromRGB(80, 80, 82),
+		outline = Color3.fromRGB(20, 20, 21),
+		text = Color3.fromRGB(240, 240, 242),
+		textdim = Color3.fromRGB(188, 188, 192),
+		pattern = Color3.fromRGB(255, 255, 255), -- drawn very faintly over the sunken areas
 		shine = Color3.fromRGB(255, 255, 255),
-		text = Color3.fromRGB(220, 221, 224),
-		textdim = Color3.fromRGB(150, 152, 158),
-		tablight = Color3.fromRGB(42, 43, 46),
-		tabdark = Color3.fromRGB(26, 27, 29),
-		pattern = Color3.fromRGB(255, 255, 255), -- drawn very faintly over the content area
-		rowdark = Color3.fromRGB(19, 19, 21), -- the rows of lists and dropdowns take turns
-		rowlight = Color3.fromRGB(34, 35, 38),
-		rowhover = Color3.fromRGB(43, 44, 48),
-		rowselected = Color3.fromRGB(50, 51, 62),
 		checkerlight = Color3.fromRGB(112, 113, 117),
 		checkerdark = Color3.fromRGB(66, 67, 70),
 	},
+	-- the colors a theme can change, in the order the theme tab shows them, the rest are mixed from these
+	themecolors = {
+		{ key = "accent", name = "accent" },
+		{ key = "surface", name = "window" },
+		{ key = "section", name = "groupboxes" },
+		{ key = "well", name = "background" },
+		{ key = "control", name = "controls" },
+		{ key = "border", name = "borders" },
+		{ key = "outline", name = "outlines" },
+		{ key = "text", name = "text" },
+		{ key = "textdim", name = "dim text" },
+		{ key = "pattern", name = "pattern" },
+	},
+	-- what each game's folder is called, by place id
+	games = {
+		[123974602339071] = "just a baseplate",
+	},
 }
 
-local assetfolder = "SpectralScripts/assets"
+local mainfolder = "SpectralScripts"
+local assetfolder = mainfolder .. "/assets"
+local themefolder = mainfolder .. "/themes"
+local gamesfolder = mainfolder .. "/games"
 local fonturl =
 	"https://raw.githubusercontent.com/AllskyTeam/allsky/c8b8ab092956905802d29df683b117d0340a10ec/config_repo/overlay/system_fonts/"
 
@@ -85,8 +99,8 @@ local scrollfade = 0.25
 local fieldpadding = 5 -- space beside the text in a field or list
 local listrows = 4 -- how many items a list shows before it scrolls
 local dropdownrows = 6
-local patternsize = 64 -- the same size as the image
-local patterntransparency = 0.925
+local patternsize = 512 -- the same size as the image
+local patterntransparency = 0.91
 local shadowsize = 24 -- how far the window's shadow reaches
 local cogsize = 12 -- the same size as the image, scaling it would blur it
 local popupwidth = 150
@@ -112,7 +126,19 @@ local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirecti
 local lettertween = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 local blinktween = TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true, 0.35)
 
-for _, folder in { "SpectralScripts", assetfolder } do
+local folders = { mainfolder, assetfolder, themefolder, gamesfolder }
+
+local gamename = library.games[game.PlaceId]
+local configfolder -- stays nil in games that don't have a folder
+if gamename then
+	local gamefolder = gamesfolder .. "/" .. gamename
+	configfolder = gamefolder .. "/configs"
+	for _, folder in { gamefolder, configfolder, gamefolder .. "/extensions" } do
+		folders[#folders + 1] = folder
+	end
+end
+
+for _, folder in folders do
 	if not isfolder(folder) then
 		makefolder(folder)
 	end
@@ -169,16 +195,74 @@ local function getimage(name, assetid)
 end
 
 local cogimage = getimage("cogsmooth.png", "rbxassetid://94267267860011")
-local patternimage = getimage("hexagons.png", "rbxassetid://133935300510940")
+local patternimage = getimage("contours.png", "rbxassetid://114410853227623")
 local shadowimage = getimage("shadow.png", "rbxassetid://120339600492523")
 
 local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
 
+-- the colors that are mixed from the ones in library.themecolors
+local function mixcolors()
+	local theme = library.theme
+	local white, black = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
+
+	theme.glow = theme.accent:Lerp(white, 0.35)
+	theme.raised = theme.surface:Lerp(white, 0.07) -- buttons and the selected tab
+	theme.rowdark = theme.section:Lerp(black, 0.18) -- the rows of lists and dropdowns take turns
+	theme.rowlight = theme.section:Lerp(white, 0.03)
+	theme.rowhover = theme.section:Lerp(white, 0.1)
+	theme.rowselected = theme.section:Lerp(theme.accent, 0.2)
+end
+
+mixcolors()
+
+-- which theme color each property uses, so changing the theme can recolor everything
+local painted = {}
+local themehooks = {} -- functions that run after the theme changes
+
+-- gives a property a color from the theme, fading to it when there's a tween info
+local function paint(instance, property, color, info)
+	local entries = painted[instance]
+	if not entries then
+		entries = {}
+		painted[instance] = entries
+	end
+
+	local entry = entries[property]
+	if not entry then
+		entry = {}
+		entries[property] = entry
+	end
+
+	if entry.tween then
+		entry.tween:Cancel()
+		entry.tween = nil
+	end
+
+	entry.color = color
+	if info then
+		entry.tween = tweenservice:Create(instance, info, { [property] = library.theme[color] })
+		entry.tween:Play()
+	else
+		instance[property] = library.theme[color]
+	end
+end
+
+local colorproperties = {
+	BackgroundColor3 = true,
+	Color = true,
+	ImageColor3 = true,
+	ScrollBarImageColor3 = true,
+	TextColor3 = true,
+}
+
+-- colors can be the name of a theme color
 local function create(class, properties)
 	local instance = Instance.new(class)
 
 	for property, value in properties do
-		if property ~= "Parent" then
+		if colorproperties[property] and type(value) == "string" then
+			paint(instance, property, value)
+		elseif property ~= "Parent" then
 			instance[property] = value
 		end
 	end
@@ -214,7 +298,7 @@ local function createlayer(parent, color, left, top, right, bottom)
 
 	return create("Frame", {
 		Name = color,
-		BackgroundColor3 = library.theme[color],
+		BackgroundColor3 = color,
 		BorderSizePixel = 0,
 		Position = UDim2.fromOffset(left, top),
 		Size = UDim2.new(1, -left - right, 1, -top - bottom),
@@ -395,12 +479,13 @@ local function makedraggable(window)
 	connect(userinputservice.WindowFocusReleased, stop)
 end
 
-local function setcolors(instance, first, second, rotation)
-	instance.BackgroundColor3 = Color3.new(1, 1, 1) -- the gradient supplies the color
-	return create("UIGradient", {
-		Color = ColorSequence.new(first, second),
-		Rotation = rotation or 0,
-		Parent = instance,
+-- makes a frame slightly darker towards the bottom, brightness is how bright the bottom stays
+local function addshade(frame, brightness)
+	brightness = brightness or 0.75
+	create("UIGradient", {
+		Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(brightness, brightness, brightness)),
+		Rotation = 90,
+		Parent = frame,
 	})
 end
 
@@ -408,33 +493,32 @@ end
 local function createwell(parent, name)
 	local area = create("Frame", {
 		Name = name,
-		BackgroundColor3 = library.theme.border,
+		BackgroundColor3 = "border",
 		BorderSizePixel = 0,
 		Parent = parent,
 	})
 	local well = createlayer(createlayer(area, "outline", 1), "well", 1)
 	local shadow = create("Frame", {
 		Name = "shadow",
-		BackgroundColor3 = library.theme.outline,
+		BackgroundColor3 = "outline",
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, 10),
 		Parent = well,
 	})
 	create("UIGradient", {
 		Rotation = 90,
-		Transparency = NumberSequence.new(0.2, 1),
+		Transparency = NumberSequence.new(0.65, 1),
 		Parent = shadow,
 	})
 	return area, well
 end
 
--- a sunken area for tabs, with the box that slides to the selected one
 local function createpattern(parent)
 	return create("ImageLabel", {
 		Name = "pattern",
 		BackgroundTransparency = 1,
 		Image = patternimage,
-		ImageColor3 = library.theme.pattern,
+		ImageColor3 = "pattern",
 		ImageTransparency = patterntransparency,
 		ScaleType = Enum.ScaleType.Tile,
 		Size = UDim2.fromScale(1, 1),
@@ -443,8 +527,8 @@ local function createpattern(parent)
 	})
 end
 
+-- a sunken area for tabs, with the box that slides to the selected one
 local function createtabarea(owner, parent)
-	local theme = library.theme
 	local area, well = createwell(parent, "tabarea")
 
 	createpattern(well)
@@ -454,7 +538,7 @@ local function createtabarea(owner, parent)
 	owner.tabholder.BackgroundTransparency = 1
 
 	owner.indicator = createlayer(owner.tabholder, "outline", 0)
-	setcolors(createlayer(createlayer(owner.indicator, "border", 1), "tabdark", 1), theme.tablight, theme.tabdark, 270)
+	addshade(createlayer(createlayer(owner.indicator, "border", 1), "raised", 1), 0.9)
 	return area
 end
 
@@ -466,13 +550,13 @@ local function createlabel(parent, text, color)
 		FontFace = library.font,
 		Size = UDim2.fromScale(1, 1),
 		Text = text,
-		TextColor3 = library.theme[color],
+		TextColor3 = color,
 		TextSize = textsize,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Parent = parent,
 	})
 	create("UIStroke", {
-		Color = library.theme.outline,
+		Color = "outline",
 		Thickness = 1,
 		Transparency = 0.2,
 		Parent = label,
@@ -487,7 +571,7 @@ local function animate(instance, info, properties)
 end
 
 local function fadetext(label, color)
-	animate(label, hovertween, { TextColor3 = library.theme[color] })
+	paint(label, "TextColor3", color, hovertween)
 end
 
 -- plain frames are used for pressing because buttons switch the cursor to a hand
@@ -564,7 +648,7 @@ local function createshine(bar, width, reach, part)
 	local function addlight(color, y, lightwidth, height, brightness)
 		local light = create("Frame", {
 			Name = color,
-			BackgroundColor3 = library.theme[color],
+			BackgroundColor3 = color,
 			BackgroundTransparency = 1 - brightness,
 			BorderSizePixel = 0,
 			Position = UDim2.fromOffset((width - lightwidth) / 2, y),
@@ -595,7 +679,7 @@ local function createtextshine(label, text)
 	copy.FontFace = label.FontFace
 
 	local stroke = copy:FindFirstChildOfClass("UIStroke")
-	stroke.Color = library.theme.glow
+	paint(stroke, "Color", "glow")
 	stroke.Transparency = 0.45
 
 	for _, target in { copy, stroke } do
@@ -675,7 +759,7 @@ local function createpopup(window, button, height, update)
 	local clip = create("Frame", {
 		Name = "popup",
 		Active = true,
-		BackgroundColor3 = library.theme.outline,
+		BackgroundColor3 = "outline",
 		BorderSizePixel = 0,
 		ClipsDescendants = true,
 		Size = UDim2.fromOffset(popupwidth, 0),
@@ -713,24 +797,35 @@ local function createpopup(window, button, height, update)
 	return popup
 end
 
--- makes a frame slightly darker towards the bottom, brightness is how bright the bottom stays
-local function addshade(frame, brightness)
-	brightness = brightness or 0.75
-	create("UIGradient", {
-		Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(brightness, brightness, brightness)),
-		Rotation = 90,
-		Parent = frame,
-	})
+-- remembers an option so configs can save it, unless it or its section has save = false
+local function addoption(section, options, option)
+	if options.save == false or section.save == false then
+		return
+	end
+
+	local flag, count = section.path .. "/" .. options.name, 1
+	while library.options[flag] do
+		count = count + 1
+		flag = section.path .. "/" .. options.name .. " " .. count
+	end
+	library.options[flag] = option
 end
 
+-- getsaved returns what a config stores for an option, setsaved puts it back
 local toggleclass = {}
 toggleclass.__index = toggleclass
 
+function toggleclass:getsaved()
+	return self.value
+end
+
+function toggleclass:setsaved(saved)
+	self:set(saved == true)
+end
+
 local function updatetoggle(toggle)
 	local islit = toggle.value or toggle.hovered
-	animate(toggle.boxborder, hovertween, {
-		BackgroundColor3 = library.theme[islit and "accent" or "border"],
-	})
+	paint(toggle.boxborder, "BackgroundColor3", islit and "accent" or "border", hovertween)
 	fadetext(toggle.label, islit and "text" or "textdim")
 end
 
@@ -805,6 +900,14 @@ end
 local sliderclass = {}
 sliderclass.__index = sliderclass
 
+function sliderclass:getsaved()
+	return self.value
+end
+
+function sliderclass:setsaved(saved)
+	self:set(tonumber(saved) or self.value)
+end
+
 local function updateslider(slider, info)
 	local fullness = (slider.value - slider.min) / (slider.max - slider.min)
 	slider.valuelabel.Text = slider.value .. slider.suffix
@@ -831,14 +934,20 @@ end
 
 local function updatesliderhover(slider)
 	local islit = slider.hovered or slider.dragged
-	animate(slider.barborder, hovertween, {
-		BackgroundColor3 = library.theme[islit and "accent" or "border"],
-	})
+	paint(slider.barborder, "BackgroundColor3", islit and "accent" or "border", hovertween)
 	fadetext(slider.label, islit and "text" or "textdim")
 end
 
 local pickerclass = {}
 pickerclass.__index = pickerclass
+
+function pickerclass:getsaved()
+	return { color = self.color:ToHex(), alpha = self.alpha }
+end
+
+function pickerclass:setsaved(saved)
+	self:set(Color3.fromHex(saved.color), tonumber(saved.alpha))
+end
 
 local function updatepicker(picker)
 	local hue, saturation, brightness = picker.hue, picker.saturation, picker.brightness
@@ -846,11 +955,13 @@ local function updatepicker(picker)
 	picker.swatch.BackgroundColor3 = picker.color
 	picker.swatch.BackgroundTransparency = 1 - picker.alpha
 	picker.square.BackgroundColor3 = Color3.fromHSV(hue, 1, 1)
-	picker.alphafill.BackgroundColor3 = picker.color
 
 	picker.squaremarker.Position = UDim2.fromScale(saturation, 1 - brightness)
 	picker.huemarker.Position = UDim2.fromScale(0.5, hue)
-	picker.alphamarker.Position = UDim2.fromScale(picker.alpha, 0.5)
+	if picker.alphafill then
+		picker.alphafill.BackgroundColor3 = picker.color
+		picker.alphamarker.Position = UDim2.fromScale(picker.alpha, 0.5)
+	end
 end
 
 -- hue is kept apart from the color, because grays and black don't have one
@@ -882,6 +993,27 @@ end
 local choiceclass = {}
 choiceclass.__index = choiceclass
 
+-- in a table, because json leaves out nil when nothing is selected
+function choiceclass:getsaved()
+	return { value = self.value }
+end
+
+-- items that don't exist anymore are left out
+function choiceclass:setsaved(saved)
+	local value = saved.value
+	if self.multi then
+		local values = {}
+		for _, item in type(value) == "table" and value or {} do
+			if table.find(self.items, item) then
+				values[#values + 1] = item
+			end
+		end
+		self:set(values)
+	elseif value == nil or table.find(self.items, value) then
+		self:set(value)
+	end
+end
+
 local function isselected(choice, item)
 	if choice.multi then
 		return table.find(choice.value, item) ~= nil
@@ -900,10 +1032,10 @@ local function updateitem(choice, index)
 	elseif row.hovered then
 		color = "rowhover"
 	end
-	row.frame.BackgroundColor3 = library.theme[color]
+	paint(row.frame, "BackgroundColor3", color)
 	row.mark.Visible = islit
 	row.label.Text = item ~= nil and tostring(item) or ""
-	row.label.TextColor3 = library.theme[islit and "accent" or row.hovered and "text" or "textdim"]
+	paint(row.label, "TextColor3", islit and "accent" or row.hovered and "text" or "textdim")
 end
 
 local function updateitems(choice)
@@ -1014,6 +1146,14 @@ end
 local fieldclass = {}
 fieldclass.__index = fieldclass
 
+function fieldclass:getsaved()
+	return self.value
+end
+
+function fieldclass:setsaved(saved)
+	self:set(saved)
+end
+
 function fieldclass:set(text)
 	text = tostring(text)
 	self.box.Text = text
@@ -1057,18 +1197,18 @@ function sectionclass:toggle(options)
 
 	local box = create("Frame", {
 		Name = "box",
-		BackgroundColor3 = library.theme.outline,
+		BackgroundColor3 = "outline",
 		BorderSizePixel = 0,
 		Position = UDim2.fromOffset(0, (rowheight - boxsize) / 2),
 		Size = UDim2.fromOffset(boxsize, boxsize),
 		Parent = row,
 	})
 	local boxborder = createlayer(box, "border", 1)
-	addshade(createlayer(boxborder, "surface", 1))
+	addshade(createlayer(boxborder, "control", 1))
 	local fill = create("Frame", {
 		Name = "fill",
 		AnchorPoint = Vector2.new(0, 1),
-		BackgroundColor3 = library.theme.accent,
+		BackgroundColor3 = "accent",
 		BorderSizePixel = 0,
 		Position = UDim2.fromOffset(1, boxsize - 1),
 		Size = UDim2.fromOffset(boxsize - 2, 0),
@@ -1081,6 +1221,7 @@ function sectionclass:toggle(options)
 	label.Size = UDim2.new(1, -boxsize - 6, 1, 0)
 
 	local toggle = setmetatable({
+		name = options.name,
 		value = options.default == true,
 		hovered = false,
 		callback = options.callback,
@@ -1102,6 +1243,7 @@ function sectionclass:toggle(options)
 	if toggle.value then
 		filltoggle(toggle)
 	end
+	addoption(self, options, toggle)
 	return toggle
 end
 
@@ -1122,17 +1264,17 @@ function sectionclass:slider(options)
 	local bar = create("Frame", {
 		Name = "bar",
 		Active = true,
-		BackgroundColor3 = library.theme.outline,
+		BackgroundColor3 = "outline",
 		BorderSizePixel = 0,
 		Position = UDim2.fromOffset(0, rowheight),
 		Size = UDim2.new(1, 0, 0, barheight),
 		Parent = row,
 	})
 	local barborder = createlayer(bar, "border", 1)
-	local track = createlayer(barborder, "surface", 1)
+	local track = createlayer(barborder, "control", 1)
 	local fill = create("Frame", {
 		Name = "fill",
-		BackgroundColor3 = library.theme.accent,
+		BackgroundColor3 = "accent",
 		BorderSizePixel = 0,
 		Size = UDim2.fromScale(0, 1),
 		Parent = track,
@@ -1177,6 +1319,7 @@ function sectionclass:slider(options)
 
 	slider:set(options.default or min)
 	slider.callback = options.callback -- added last so the default doesn't call it
+	addoption(self, options, slider)
 	return slider
 end
 
@@ -1277,7 +1420,7 @@ local function createfieldframe(section, name, height)
 	local frame = create("Frame", {
 		Name = "field",
 		Active = true,
-		BackgroundColor3 = library.theme.outline,
+		BackgroundColor3 = "outline",
 		BorderSizePixel = 0,
 		Position = UDim2.fromOffset(0, rowheight),
 		Size = UDim2.new(1, 0, 0, height),
@@ -1290,12 +1433,10 @@ end
 local function createfield(section, name, height)
 	local frame, label = createfieldframe(section, name, height)
 	local border = createlayer(frame, "border", 1)
-	local surface = createlayer(border, "surface", 1)
+	local surface = createlayer(border, "control", 1)
 
 	local function light(islit)
-		animate(border, hovertween, {
-			BackgroundColor3 = library.theme[islit and "accent" or "border"],
-		})
+		paint(border, "BackgroundColor3", islit and "accent" or "border", hovertween)
 		fadetext(label, islit and "text" or "textdim")
 	end
 
@@ -1311,7 +1452,7 @@ local function createchoice(window, parent, multi, onpick)
 		BottomImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
 		CanvasSize = UDim2.new(),
 		ElasticBehavior = Enum.ElasticBehavior.Never,
-		ScrollBarImageColor3 = library.theme.accent,
+		ScrollBarImageColor3 = "accent",
 		ScrollBarThickness = 2,
 		ScrollingDirection = Enum.ScrollingDirection.Y,
 		Size = UDim2.fromScale(1, 1),
@@ -1344,7 +1485,7 @@ local function createchoice(window, parent, multi, onpick)
 		-- an accent line on the left of the selected item
 		local mark = create("Frame", {
 			Name = "mark",
-			BackgroundColor3 = library.theme.accent,
+			BackgroundColor3 = "accent",
 			BorderSizePixel = 0,
 			Size = UDim2.new(0, 2, 1, 0),
 			Parent = frame,
@@ -1373,11 +1514,12 @@ function sectionclass:list(options)
 	local frame, surface = createfield(self, options.name, rows * rowheight + 4)
 	self.window.pressables[#self.window.pressables + 1] = frame
 
-	surface.BackgroundColor3 = library.theme.rowdark
+	paint(surface, "BackgroundColor3", "rowdark")
 	local list = createchoice(self.window, surface, options.multi)
 	list:setitems(options.items or {})
 	list:set(options.default)
 	list.callback = options.callback -- added last so the default doesn't call it
+	addoption(self, options, list)
 	return list
 end
 
@@ -1399,7 +1541,7 @@ function sectionclass:dropdown(options)
 		return create("Frame", {
 			Name = "line",
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			BackgroundColor3 = library.theme.textdim,
+			BackgroundColor3 = "textdim",
 			BorderSizePixel = 0,
 			Position = UDim2.new(1, -9.5, 0, 8.5),
 			Size = UDim2.fromOffset(width, height),
@@ -1410,12 +1552,10 @@ function sectionclass:dropdown(options)
 
 	local popup = createpopup(window, frame, 0, function(islit, isopen)
 		light(islit)
-		local color = library.theme[isopen and "accent" or islit and "text" or "textdim"]
-		animate(minus, hovertween, { BackgroundColor3 = color })
-		animate(plus, slidetween, {
-			BackgroundColor3 = color,
-			Size = UDim2.fromOffset(1, isopen and 0 or 7),
-		})
+		local color = isopen and "accent" or islit and "text" or "textdim"
+		paint(minus, "BackgroundColor3", color, hovertween)
+		paint(plus, "BackgroundColor3", color, hovertween)
+		animate(plus, slidetween, { Size = UDim2.fromOffset(1, isopen and 0 or 7) })
 	end)
 	popup.isdropdown = true
 
@@ -1450,7 +1590,7 @@ function sectionclass:dropdown(options)
 			names[index] = tostring(value)
 		end
 		setvalue(#names > 0 and table.concat(names, ", ") or "none")
-		valuelabel.TextColor3 = library.theme[#names > 0 and "text" or "textdim"]
+		paint(valuelabel, "TextColor3", #names > 0 and "text" or "textdim")
 	end
 	function dropdown.onresize()
 		local rows = math.clamp(#dropdown.items, 1, dropdownrows)
@@ -1464,7 +1604,24 @@ function sectionclass:dropdown(options)
 	dropdown:set(options.default)
 	dropdown.onchange()
 	dropdown.callback = options.callback -- added last so the default doesn't call it
+	addoption(self, options, dropdown)
 	return dropdown
+end
+
+local labelclass = {}
+labelclass.__index = labelclass
+
+-- adds a line of text, label:set(text) changes it
+function sectionclass:label(text)
+	local row = createrow(self, "label", rowheight)
+	local label, settext = createscrolllabel(row, UDim2.new(), UDim2.fromScale(1, 1))
+	paint(label, "TextColor3", "textdim")
+	settext(text)
+	return setmetatable({ settext = settext }, labelclass)
+end
+
+function labelclass:set(text)
+	self.settext(text)
 end
 
 -- draws a text box's text letter by letter, so typed letters rise in, deleted ones fall out
@@ -1498,7 +1655,7 @@ local function createtyping(parent, box, placeholder)
 	local selection = create("Frame", {
 		Name = "selection",
 		AnchorPoint = Vector2.new(0, 0.5),
-		BackgroundColor3 = library.theme.accent,
+		BackgroundColor3 = "accent",
 		BackgroundTransparency = 0.65,
 		BorderSizePixel = 0,
 		Position = UDim2.fromScale(0, 0.5),
@@ -1507,7 +1664,7 @@ local function createtyping(parent, box, placeholder)
 	})
 	local caret = create("Frame", {
 		Name = "caret",
-		BackgroundColor3 = library.theme.accent,
+		BackgroundColor3 = "accent",
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Position = UDim2.new(0, 0, 0.5, -caretheight / 2),
@@ -1523,7 +1680,7 @@ local function createtyping(parent, box, placeholder)
 			FontFace = library.font,
 			Size = UDim2.fromScale(1, 1),
 			Text = text,
-			TextColor3 = library.theme.text,
+			TextColor3 = "text",
 			TextSize = textsize,
 			TextTransparency = 1,
 			TextXAlignment = Enum.TextXAlignment.Left,
@@ -1616,6 +1773,7 @@ local function createtyping(parent, box, placeholder)
 				TextTransparency = 1,
 			})
 			tween.Completed:Once(function()
+				painted[label] = nil
 				label:Destroy()
 			end)
 		end
@@ -1669,7 +1827,7 @@ end
 -- the callback runs when typing ends, with enter or by clicking somewhere else
 function sectionclass:textfield(options)
 	local frame, label = createfieldframe(self, options.name, fieldheight)
-	frame.BackgroundColor3 = library.theme.surface
+	paint(frame, "BackgroundColor3", "control")
 	addshade(frame)
 
 	local box = create("TextBox", {
@@ -1686,7 +1844,7 @@ function sectionclass:textfield(options)
 
 	local underline = create("Frame", {
 		Name = "underline",
-		BackgroundColor3 = library.theme.border,
+		BackgroundColor3 = "border",
 		BorderSizePixel = 0,
 		Position = UDim2.new(0, 0, 1, -1),
 		Size = UDim2.new(1, 0, 0, 1),
@@ -1696,7 +1854,7 @@ function sectionclass:textfield(options)
 	local accent = create("Frame", {
 		Name = "accent",
 		AnchorPoint = Vector2.new(0.5, 0),
-		BackgroundColor3 = library.theme.accent,
+		BackgroundColor3 = "accent",
 		BorderSizePixel = 0,
 		Position = UDim2.fromScale(0.5, 0),
 		Size = UDim2.fromScale(0, 1),
@@ -1718,9 +1876,7 @@ function sectionclass:textfield(options)
 
 	local function update()
 		fadetext(label, (ishovered or isfocused) and "text" or "textdim")
-		animate(underline, hovertween, {
-			BackgroundColor3 = library.theme[ishovered and "textdim" or "border"],
-		})
+		paint(underline, "BackgroundColor3", ishovered and "textdim" or "border", hovertween)
 		animate(accent, slidetween, { Size = UDim2.fromScale(isfocused and 1 or 0, 1) })
 	end
 
@@ -1745,18 +1901,19 @@ function sectionclass:textfield(options)
 
 	field:set(options.default or "")
 	field.callback = options.callback -- added last so the default doesn't call it
+	addoption(self, options, field)
 	return field
 end
 
 -- a checkerboard that shows through see-through colors
 local function createchecker(parent, width, height, cellsize)
-	parent.BackgroundColor3 = library.theme.checkerlight
+	paint(parent, "BackgroundColor3", "checkerlight")
 
 	for y = 0, height - 1, cellsize do
 		for x = (y / cellsize) % 2 * cellsize, width - 1, cellsize * 2 do
 			create("Frame", {
 				Name = "cell",
-				BackgroundColor3 = library.theme.checkerdark,
+				BackgroundColor3 = "checkerdark",
 				BorderSizePixel = 0,
 				Position = UDim2.fromOffset(x, y),
 				Size = UDim2.fromOffset(math.min(cellsize, width - x), math.min(cellsize, height - y)),
@@ -1771,13 +1928,13 @@ local function createpickerarea(picker, name, x, y, width, height, move)
 	local frame = create("Frame", {
 		Name = name,
 		Active = true,
-		BackgroundColor3 = library.theme.outline,
+		BackgroundColor3 = "outline",
 		BorderSizePixel = 0,
 		Position = UDim2.fromOffset(x, y),
 		Size = UDim2.fromOffset(width, height),
 		Parent = picker.popup.content,
 	})
-	local area = createlayer(createlayer(frame, "border", 1), "surface", 1)
+	local area = createlayer(createlayer(frame, "border", 1), "shine", 1) -- gets its own color later
 
 	local function ignore() end -- nothing lights up on hover, and nothing happens on release
 	makepressable(picker.window, frame, ignore, function(input)
@@ -1811,7 +1968,7 @@ local function createmarker(parent, size)
 	local marker = create("Frame", {
 		Name = "marker",
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		BackgroundColor3 = library.theme.outline,
+		BackgroundColor3 = "outline",
 		BorderSizePixel = 0,
 		Size = size,
 		ZIndex = 2,
@@ -1823,6 +1980,7 @@ end
 
 -- adds a color swatch that opens a color picker
 -- options are name, default, alpha and callback, which gets the color and alpha
+-- alpha = false leaves out the alpha bar
 function sectionclass:colorpicker(options)
 	if self.ispopup then
 		error("a color picker can't be inside a settings popup", 2)
@@ -1845,7 +2003,7 @@ function sectionclass:colorpicker(options)
 		Parent = row,
 	})
 	createchecker(checker, boxsize, boxsize, 4)
-	local swatch = createlayer(checker, "accent", 0)
+	local swatch = createlayer(checker, "shine", 0) -- shows the picked color
 	addshade(swatch)
 
 	-- a square for saturation and brightness, hue on its right and alpha below both
@@ -1859,7 +2017,9 @@ function sectionclass:colorpicker(options)
 		alpha = 1,
 		swatch = swatch,
 	}, pickerclass)
-	picker.popup = createpopup(self.window, row, alphatop + pickerbarsize + pickerpadding, function(islit)
+	local hasalpha = options.alpha ~= false
+	local height = hasalpha and alphatop + pickerbarsize + pickerpadding or alphatop
+	picker.popup = createpopup(self.window, row, height, function(islit)
 		fadetext(label, islit and "text" or "textdim")
 	end)
 
@@ -1897,15 +2057,18 @@ function sectionclass:colorpicker(options)
 	create("UIGradient", { Color = ColorSequence.new(hues), Rotation = 90, Parent = huearea })
 	picker.huemarker = createmarker(huearea, UDim2.new(1, 2, 0, 4))
 
-	local alphaarea = createpickerarea(picker, "alpha", pickerpadding, alphatop, width, pickerbarsize, function(x)
-		setpicker(picker, picker.hue, picker.saturation, picker.brightness, x)
-	end)
-	createchecker(alphaarea, width - 4, pickerbarsize - 4, 5)
-	picker.alphafill = createfade(alphaarea, Color3.new(1, 1, 1), 0, 1, 0)
-	picker.alphamarker = createmarker(alphaarea, UDim2.new(0, 4, 1, 2))
+	if hasalpha then
+		local alphaarea = createpickerarea(picker, "alpha", pickerpadding, alphatop, width, pickerbarsize, function(x)
+			setpicker(picker, picker.hue, picker.saturation, picker.brightness, x)
+		end)
+		createchecker(alphaarea, width - 4, pickerbarsize - 4, 5)
+		picker.alphafill = createfade(alphaarea, Color3.new(1, 1, 1), 0, 1, 0)
+		picker.alphamarker = createmarker(alphaarea, UDim2.new(0, 4, 1, 2))
+	end
 
-	picker:set(options.default or Color3.new(1, 1, 1), options.alpha)
+	picker:set(options.default or Color3.new(1, 1, 1), hasalpha and options.alpha or 1)
 	picker.callback = options.callback -- added last so the default doesn't call it
+	addoption(self, options, picker)
 	return picker
 end
 
@@ -1913,7 +2076,7 @@ local function createbutton(window, row, options, index, count)
 	local frame = create("Frame", {
 		Name = options.name,
 		Active = true,
-		BackgroundColor3 = library.theme.outline,
+		BackgroundColor3 = "outline",
 		BorderSizePixel = 0,
 		-- every button is as wide as the others, with a gap between them
 		Position = UDim2.new((index - 1) / count, (index - 1) * buttongap / count, 0, buttongap / 2),
@@ -1921,7 +2084,7 @@ local function createbutton(window, row, options, index, count)
 		Parent = row,
 	})
 	local border = createlayer(frame, "border", 1)
-	local surface = createlayer(border, "surface", 1)
+	local surface = createlayer(border, "raised", 1)
 	addshade(surface)
 
 	local label = createlabel(surface, options.name, "textdim")
@@ -1930,13 +2093,11 @@ local function createbutton(window, row, options, index, count)
 	label.Position = UDim2.fromOffset(0, -1)
 
 	makepressable(window, frame, function(ishovered)
-		animate(border, hovertween, {
-			BackgroundColor3 = library.theme[ishovered and "accent" or "border"],
-		})
+		paint(border, "BackgroundColor3", ishovered and "accent" or "border", hovertween)
 		fadetext(label, ishovered and "text" or "textdim")
 	end, function()
-		surface.BackgroundColor3 = library.theme.accent
-		animate(surface, filltween, { BackgroundColor3 = library.theme.surface })
+		paint(surface, "BackgroundColor3", "accent")
+		paint(surface, "BackgroundColor3", "raised", filltween)
 
 		if options.callback then
 			task.spawn(options.callback)
@@ -1958,20 +2119,20 @@ function sectionclass:button(...)
 end
 
 -- a titled box that holds options
-local function createsection(window, parent, name)
+local function createsection(window, parent, name, path)
 	local frame = create("Frame", {
 		Name = name,
-		BackgroundColor3 = library.theme.outline,
+		BackgroundColor3 = "outline",
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, sectiontop + sectionpadding),
 		Parent = parent,
 	})
 	local body = createlayer(createlayer(frame, "border", 1), "section", 1)
-	addshade(body, 0.85)
+	addshade(body, 0.92)
 
 	local bar = create("Frame", {
 		Name = "accent",
-		BackgroundColor3 = library.theme.accent,
+		BackgroundColor3 = "accent",
 		BorderSizePixel = 0,
 		Position = UDim2.fromOffset(1, 1),
 		Size = UDim2.new(1, -2, 0, accentheight),
@@ -1985,7 +2146,7 @@ local function createsection(window, parent, name)
 	local title = createlabel(frame, name, "text")
 	title.AutomaticSize = Enum.AutomaticSize.X
 	title.FontFace = library.boldfont
-	title.BackgroundColor3 = library.theme.section
+	paint(title, "BackgroundColor3", "section")
 	title.BackgroundTransparency = 0
 	title.Position = UDim2.fromOffset(6, 1)
 	title.Size = UDim2.fromOffset(0, accentheight)
@@ -2002,6 +2163,7 @@ local function createsection(window, parent, name)
 		window = window,
 		frame = frame,
 		body = body,
+		path = path,
 		top = sectiontop,
 		bottom = sectionpadding,
 		height = 0,
@@ -2033,13 +2195,13 @@ function toggleclass:settings()
 		Name = "cog",
 		BackgroundTransparency = 1,
 		Image = cogimage,
-		ImageColor3 = library.theme.textdim,
+		ImageColor3 = "textdim",
 		Position = UDim2.fromOffset((rowheight - cogsize) / 2, (rowheight - cogsize) / 2),
 		Size = UDim2.fromOffset(cogsize, cogsize),
 		Parent = button,
 	})
 	local popup = createpopup(window, button, popuppadding * 2, function(islit, isopen)
-		icon.ImageColor3 = library.theme[isopen and "accent" or islit and "text" or "textdim"]
+		paint(icon, "ImageColor3", isopen and "accent" or islit and "text" or "textdim")
 	end)
 	self.popup = popup
 
@@ -2048,6 +2210,8 @@ function toggleclass:settings()
 		window = window,
 		frame = popup.content,
 		body = popup.content,
+		path = self.section.path .. "/" .. self.name,
+		save = self.section.save,
 		top = popuppadding,
 		bottom = popuppadding,
 		height = 0,
@@ -2259,7 +2423,11 @@ function tabclass:section(name, side)
 		error('section side must be "left" or "right"', 2)
 	end
 
-	return createsection(self.window, self.columns[side], name)
+	local path = self.name .. "/" .. name
+	if self.owner ~= self.window then
+		path = self.owner.name .. "/" .. path
+	end
+	return createsection(self.window, self.columns[side], name, path)
 end
 
 local windowclass = {}
@@ -2304,7 +2472,6 @@ end
 function library:window(options)
 	options = options or {}
 
-	local theme = library.theme
 	local size = options.size or Vector2.new(560, 480)
 	local viewport = workspace.CurrentCamera.ViewportSize
 
@@ -2324,7 +2491,7 @@ function library:window(options)
 	local frame = create("Frame", {
 		Name = "window",
 		Active = true, -- keeps clicks from reaching the game
-		BackgroundColor3 = theme.outline,
+		BackgroundColor3 = "outline",
 		BorderSizePixel = 0,
 		Position = UDim2.fromOffset(
 			math.max(math.floor((viewport.X - size.X) / 2), 0),
@@ -2362,7 +2529,7 @@ function library:window(options)
 
 	local bar = create("Frame", {
 		Name = "accent",
-		BackgroundColor3 = theme.accent,
+		BackgroundColor3 = "accent",
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, accentheight),
 		Parent = surface,
@@ -2379,7 +2546,6 @@ function library:window(options)
 	title.Position = UDim2.fromOffset(edge, accentheight)
 	title.RichText = true
 	title.Size = UDim2.fromOffset(0, headerheight)
-	title.Text = string.format('%s<font color="#%s">%s</font>', firsthalf, theme.accent:ToHex(), secondhalf)
 	createtextshine(title, firsthalf .. secondhalf)
 
 	local build = createlabel(surface, "", "textdim")
@@ -2387,12 +2553,18 @@ function library:window(options)
 	build.Position = UDim2.fromOffset(edge, accentheight)
 	build.RichText = true
 	build.Size = UDim2.new(1, -edge * 2, 0, headerheight)
-	build.Text =
-		string.format('build ~ <font color="#%s">%s</font>', theme.accent:ToHex(), options.build or "developer")
 	build.TextXAlignment = Enum.TextXAlignment.Right
 
+	local function updatetitles()
+		local format, accent = '%s<font color="#%s">%s</font>', library.theme.accent:ToHex()
+		title.Text = string.format(format, firsthalf, accent, secondhalf)
+		build.Text = string.format(format, "build ~ ", accent, options.build or "developer")
+	end
+	updatetitles()
+	themehooks[#themehooks + 1] = updatetitles
+
 	local panel = createlayer(surface, "border", edge, accentheight + headerheight, edge, edge)
-	local background = createlayer(createlayer(panel, "outline", 1), "sidebar", 1)
+	local background = createlayer(createlayer(panel, "outline", 1), "surface", 1)
 
 	local contentborder = createlayer(background, "border", sidebarwidth + 1, 0, 0, 0)
 	local contentarea = createlayer(contentborder, "surface", 1, 0, 0, 0)
@@ -2507,6 +2679,324 @@ function library:setshineparts(parts)
 	end
 end
 
+-- changes theme colors everywhere right away, colors is a table like { accent = Color3.new(1, 0, 0) }
+-- the keys are the ones in library.themecolors
+function library:settheme(colors)
+	local theme = library.theme
+	local old = table.clone(theme)
+
+	for _, color in library.themecolors do
+		theme[color.key] = colors[color.key] or theme[color.key]
+	end
+	mixcolors()
+
+	for instance, entries in painted do
+		for property, entry in entries do
+			if theme[entry.color] ~= old[entry.color] then
+				paint(instance, property, entry.color)
+			end
+		end
+	end
+
+	for _, hook in themehooks do
+		hook()
+	end
+end
+
+local function getthemecolors()
+	local colors = {}
+	for _, color in library.themecolors do
+		colors[color.key] = library.theme[color.key]
+	end
+	return colors
+end
+
+local defaulttheme = getthemecolors()
+
+-- the functions below return false and a reason when something goes wrong
+-- a name becomes a file name, so it can only have characters that are safe in one
+local function getpath(folder, name)
+	name = string.lower(string.match(name or "", "^%s*(.-)%s*$"))
+	if name == "" then
+		return nil, "type a name first"
+	end
+	if #name > 40 or string.find(name, "[^%w _%-]") then
+		return nil, "use only letters, numbers, spaces, - and _"
+	end
+	return folder .. "/" .. name .. ".json", name
+end
+
+local function savefile(folder, name, data)
+	local path, reason = getpath(folder, name)
+	if not path then
+		return false, reason
+	end
+
+	local issaved = pcall(function()
+		writefile(path, httpservice:JSONEncode(data))
+	end)
+	return issaved, issaved and "saved " .. reason or "could not save " .. reason
+end
+
+local function loadfile(folder, name)
+	local path, reason = getpath(folder, name)
+	if not path then
+		return nil, reason
+	end
+	if not isfile(path) then
+		return nil, reason .. " doesn't exist"
+	end
+
+	local isread, data = pcall(function()
+		return httpservice:JSONDecode(readfile(path))
+	end)
+	if not isread or type(data) ~= "table" then
+		return nil, reason .. " is broken"
+	end
+	return data, "loaded " .. reason
+end
+
+local function deletefile(folder, name)
+	local path, reason = getpath(folder, name)
+	if not path then
+		return false, reason
+	end
+	if not isfile(path) then
+		return false, reason .. " doesn't exist"
+	end
+
+	local isdeleted = pcall(delfile, path)
+	return isdeleted, isdeleted and "deleted " .. reason or "could not delete " .. reason
+end
+
+local function getnames(folder)
+	local names = {}
+	for _, path in listfiles(folder) do
+		names[#names + 1] = string.match(path, "([^/\\]+)%.json$")
+	end
+	table.sort(names)
+	return names
+end
+
+local noconfigs = "this game has no config folder"
+
+-- saves every option's value to the folder of the game you're in
+function library:saveconfig(name)
+	if not configfolder then
+		return false, noconfigs
+	end
+
+	local values = {}
+	for flag, option in library.options do
+		values[flag] = option:getsaved()
+	end
+	return savefile(configfolder, name, values)
+end
+
+-- options that aren't in the config stay how they are
+function library:loadconfig(name)
+	if not configfolder then
+		return false, noconfigs
+	end
+
+	local values, message = loadfile(configfolder, name)
+	if not values then
+		return false, message
+	end
+
+	for flag, option in library.options do
+		if values[flag] ~= nil then
+			local isset, reason = pcall(option.setsaved, option, values[flag])
+			if not isset then
+				warn("could not load " .. flag .. ": " .. tostring(reason))
+			end
+		end
+	end
+	return true, message
+end
+
+function library:deleteconfig(name)
+	if not configfolder then
+		return false, noconfigs
+	end
+	return deletefile(configfolder, name)
+end
+
+function library:getconfigs()
+	return configfolder and getnames(configfolder) or {}
+end
+
+function library:savetheme(name)
+	if getpath(themefolder, name) == themefolder .. "/default.json" then
+		return false, "default can't be changed"
+	end
+
+	local values = {}
+	for key, color in getthemecolors() do
+		values[key] = color:ToHex()
+	end
+	return savefile(themefolder, name, values)
+end
+
+-- "default" is built in
+function library:loadtheme(name)
+	if getpath(themefolder, name) == themefolder .. "/default.json" then
+		library:settheme(defaulttheme)
+		return true, "loaded default"
+	end
+
+	local values, message = loadfile(themefolder, name)
+	if not values then
+		return false, message
+	end
+
+	local colors = {}
+	for _, color in library.themecolors do
+		local isread, value = pcall(Color3.fromHex, values[color.key])
+		colors[color.key] = isread and value or nil
+	end
+	library:settheme(colors)
+	return true, message
+end
+
+function library:deletetheme(name)
+	if getpath(themefolder, name) == themefolder .. "/default.json" then
+		return false, "default can't be deleted"
+	end
+	return deletefile(themefolder, name)
+end
+
+function library:getthemes()
+	local names = getnames(themefolder)
+	table.insert(names, 1, "default")
+	return names
+end
+
+-- a list of saved files with a name field and buttons
+-- actions has get, save, load and delete, which work like the functions above
+local function createfilemenu(listsection, managesection, name, actions)
+	managesection.save = false
+	listsection.save = false
+
+	local field, status
+	local list = listsection:list({
+		name = "saved " .. name .. "s",
+		items = actions.get(),
+		rows = actions.rows,
+		callback = function(value)
+			if value then
+				field:set(value)
+			end
+		end,
+	})
+	field = managesection:textfield({ name = "name", placeholder = name .. " name" })
+
+	local todelete -- the name that's deleted when delete is pressed again
+
+	local function refresh()
+		list:setitems(actions.get())
+	end
+
+	local function run(action)
+		return function()
+			todelete = nil
+			-- the box is newer than field.value while someone's still typing
+			local _, message = action(field.box.Text)
+			status:set(message)
+			refresh()
+		end
+	end
+
+	managesection:button(
+		{ name = "save", callback = run(actions.save) },
+		{ name = "load", callback = run(actions.load) }
+	)
+	managesection:button({
+		name = "delete",
+		callback = function()
+			local text = field.box.Text
+			if text ~= "" and todelete ~= text then
+				todelete = text
+				status:set("press delete again to delete " .. text)
+				return
+			end
+			run(actions.delete)()
+		end,
+	}, {
+		name = "refresh",
+		callback = function()
+			todelete = nil
+			refresh()
+			status:set("refreshed")
+		end,
+	})
+	status = managesection:label(actions.hint)
+end
+
+-- fills a tab or subtab with everything for saving and loading configs
+function tabclass:configmenu()
+	createfilemenu(self:section("configs", "left"), self:section("manage", "right"), "config", {
+		rows = 12,
+		hint = gamename or noconfigs,
+		get = function()
+			return library:getconfigs()
+		end,
+		save = function(name)
+			return library:saveconfig(name)
+		end,
+		load = function(name)
+			return library:loadconfig(name)
+		end,
+		delete = function(name)
+			return library:deleteconfig(name)
+		end,
+	})
+end
+
+-- fills a tab or subtab with a picker for every theme color, and saving and loading themes
+function tabclass:thememenu()
+	local colors = self:section("colors", "left")
+	colors.save = false
+
+	local pickers = {}
+	for _, color in library.themecolors do
+		pickers[color.key] = colors:colorpicker({
+			name = color.name,
+			default = library.theme[color.key],
+			alpha = false,
+			callback = function(value)
+				library:settheme({ [color.key] = value })
+			end,
+		})
+	end
+
+	-- shows the new colors after a theme is loaded, the one being picked already matches
+	themehooks[#themehooks + 1] = function()
+		for key, picker in pickers do
+			if picker.color:ToHex() ~= library.theme[key]:ToHex() then
+				picker:set(library.theme[key])
+			end
+		end
+	end
+
+	createfilemenu(self:section("themes", "right"), self:section("manage", "right"), "theme", {
+		rows = 5,
+		hint = "saved for every game",
+		get = function()
+			return library:getthemes()
+		end,
+		save = function(name)
+			return library:savetheme(name)
+		end,
+		load = function(name)
+			return library:loadtheme(name)
+		end,
+		delete = function(name)
+			return library:deletetheme(name)
+		end,
+	})
+end
+
 function library:unload()
 	for _, connection in library.connections do
 		connection:Disconnect()
@@ -2529,6 +3019,9 @@ function library:unload()
 	table.clear(library.guis)
 	table.clear(library.windows)
 	table.clear(library.shines)
+	table.clear(library.options)
+	table.clear(painted)
+	table.clear(themehooks)
 
 	if env.library == library then
 		env.library = nil
