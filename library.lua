@@ -4316,6 +4316,7 @@ end
 	local fieldofview = 26
 	local modelshare = 0.66 -- how much of the height the model fills until setview is called
 	local hatsize = 4 -- bigger accessories don't count for how big the model is
+	local settleddistance = 20 -- a limb farther than this from the root hasn't settled yet
 	local idleanimation = "rbxassetid://507766388"
 	local black, white = Color3.new(0, 0, 0), Color3.new(1, 1, 1)
 	local players = cloneref(game:GetService("Players"))
@@ -4418,6 +4419,32 @@ end
 		self.camera.CFrame = CFrame.new(self.middle) * CFrame.Angles(0, self.angle, 0) * CFrame.new(x, y, away)
 	end
 
+	-- how big the model is and where the camera points, in studs
+	-- the limbs stay where your character is until the joints settle, a frame or two after the model
+	-- is in the viewport, so it's measured again until they've caught up
+	function previewclass:measure()
+		local root = self.body:FindFirstChild("HumanoidRootPart")
+		local low, high = Vector3.one * math.huge, Vector3.one * -math.huge
+		local issettled = true
+		for _, part in self.body:GetDescendants() do
+			local isbody = part:IsA("BasePart") and part.Name ~= "HumanoidRootPart"
+			if isbody and (part.Name ~= "Handle" or part.Size.Magnitude < hatsize) then
+				if root and (part.Position - root.Position).Magnitude > settleddistance then
+					issettled = false
+				end
+				local half = part.Size / 2
+				low, high = low:Min(part.Position - half), high:Max(part.Position + half)
+			end
+		end
+		if low.X == math.huge then -- nothing to measure yet
+			return
+		end
+
+		self.ismeasured = issettled
+		self.middle = (low + high) / 2
+		self:setview((high.Y - low.Y) / modelshare / 2 / math.tan(math.rad(fieldofview / 2)) + 1, self.x, self.y)
+	end
+
 	function previewclass:build(model)
 		self.field = create("Frame", {
 			Name = self.title,
@@ -4439,19 +4466,10 @@ end
 			Parent = self.field,
 		})
 
-		local low, high = Vector3.one * math.huge, Vector3.one * -math.huge
-		for _, part in model:GetDescendants() do
-			local isbody = part:IsA("BasePart") and part.Name ~= "HumanoidRootPart"
-			if isbody and (part.Name ~= "Handle" or part.Size.Magnitude < hatsize) then
-				local half = part.Size / 2
-				low, high = low:Min(part.Position - half), high:Max(part.Position + half)
-			end
-		end
-		self.middle = (low + high) / 2
-		self:setview((high.Y - low.Y) / modelshare / 2 / math.tan(math.rad(fieldofview / 2)) + 1, 0, 0)
-
 		model.Parent = create("WorldModel", { Parent = self.view }) -- animations only play in one of these
 		self.body = model
+		self.away, self.x, self.y = 0, 0, 0
+		self:measure()
 
 		local animator = model.Humanoid:FindFirstChildOfClass("Animator")
 			or create("Animator", { Parent = model.Humanoid })
@@ -4469,6 +4487,9 @@ end
 
 		local waited = self.waited
 		self.waited, self.drawnangle = 0, self.angle
+		if not self.ismeasured then
+			self:measure()
+		end
 		self:setview(self.away, self.x, self.y)
 		if self.draw then
 			self.draw(self, waited)
