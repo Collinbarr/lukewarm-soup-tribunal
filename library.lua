@@ -11,6 +11,7 @@ local cloneref = cloneref or function(instance)
 	return instance
 end
 
+local contentprovider = cloneref(game:GetService("ContentProvider"))
 local coregui = cloneref(game:GetService("CoreGui"))
 local httpservice = cloneref(game:GetService("HttpService"))
 local runservice = cloneref(game:GetService("RunService"))
@@ -20,6 +21,8 @@ local library = {
 	connections = {},
 	guis = {},
 	windows = {},
+	open = true,
+	togglekey = Enum.KeyCode.RightControl,
 	theme = {
 		outline = Color3.fromRGB(10, 10, 10),
 		highlight = Color3.fromRGB(60, 60, 60),
@@ -38,9 +41,7 @@ local layers = {
 }
 
 local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
-local cursororder = 2147483647
-local cursorimage = "rbxassetid://118819318936088"
-local cursorsize = 20
+local cursorimage = "rbxassetid://98950909490162" -- 64x64 with the tip in the center
 
 local function create(class, properties)
 	local instance = Instance.new(class)
@@ -74,66 +75,74 @@ local function creategui(order)
 	return gui
 end
 
--- while any window is open, hides the roblox cursor and draws the triangle in its place
-local function createcursor()
-	local forcehide = Enum.OverrideMouseIconBehavior.ForceHide
-	local previousbehavior
-
-	local label = create("ImageLabel", {
-		Name = "cursor",
-		BackgroundTransparency = 1,
-		Image = cursorimage,
-		Size = UDim2.fromOffset(cursorsize, cursorsize),
-		Visible = false,
-		Parent = creategui(cursororder),
-	})
-
-	local function hide()
-		label.Visible = false
-
-		if previousbehavior then
-			userinputservice.OverrideMouseIconBehavior = previousbehavior
-			previousbehavior = nil
+local function iswindowopen()
+	for _, window in library.windows do
+		if window.gui.Enabled and window.frame.Visible then
+			return true
 		end
 	end
 
-	connect(runservice.RenderStepped, function()
-		local isactive = false
+	return false
+end
 
-		if userinputservice.MouseEnabled then
-			for _, window in library.windows do
-				if window.gui.Enabled and window.frame.Visible then
-					isactive = true
-					break
-				end
-			end
-		end
+-- while any window is open, swaps in the triangle as the native mouse icon
+-- the engine draws it, so it never trails behind the mouse like a gui image does
+local function createcursor()
+	local forceshow = Enum.OverrideMouseIconBehavior.ForceShow
+	local isloaded = false
+	local isactive = false
+	local previousicon, previousbehavior
 
+	local function hide()
 		if not isactive then
-			if label.Visible then
-				hide()
-			end
 			return
 		end
 
-		local mouse = userinputservice:GetMouseLocation()
-		label.Position = UDim2.fromOffset(mouse.X, mouse.Y)
-		label.Visible = true
+		isactive = false
+		userinputservice.MouseIcon = previousicon
+		userinputservice.OverrideMouseIconBehavior = previousbehavior
+	end
 
-		-- keep the normal cursor until the image has loaded
-		local behavior = userinputservice.OverrideMouseIconBehavior
-		if label.IsLoaded and behavior ~= forcehide then
-			previousbehavior = behavior
-			userinputservice.OverrideMouseIconBehavior = forcehide
+	connect(runservice.RenderStepped, function()
+		if not isloaded or not iswindowopen() then
+			hide()
+			return
+		end
+
+		if not isactive then
+			isactive = true
+			previousicon = userinputservice.MouseIcon
+			previousbehavior = userinputservice.OverrideMouseIconBehavior
+		end
+
+		-- the game can change these at any time, so put them back when it does
+		if userinputservice.MouseIcon ~= cursorimage then
+			userinputservice.MouseIcon = cursorimage
+		end
+		if userinputservice.OverrideMouseIconBehavior ~= forceshow then
+			userinputservice.OverrideMouseIconBehavior = forceshow
 		end
 	end)
 
 	library.hidecursor = hide
+
+	task.spawn(function()
+		pcall(contentprovider.PreloadAsync, contentprovider, { cursorimage })
+		isloaded = true
+	end)
 end
 
 local function makedraggable(window)
 	local gui, frame = window.gui, window.frame
 	local draginput, dragstart, framestart
+
+	local function getpointer(input)
+		if input.UserInputType == Enum.UserInputType.Touch then
+			return Vector2.new(input.Position.X, input.Position.Y)
+		end
+
+		return userinputservice:GetMouseLocation()
+	end
 
 	local function stop()
 		draginput = nil
@@ -148,28 +157,27 @@ local function makedraggable(window)
 		end
 
 		draginput = input
-		dragstart = input.Position
+		dragstart = getpointer(input)
 		framestart = frame.AbsolutePosition - gui.AbsolutePosition
 	end)
 
-	connect(userinputservice.InputChanged, function(input)
+	-- moves once per frame with the newest pointer position, right before drawing
+	connect(runservice.RenderStepped, function()
 		if not draginput then
 			return
 		end
 
-		local ismouse = draginput.UserInputType == Enum.UserInputType.MouseButton1
-			and input.UserInputType == Enum.UserInputType.MouseMovement
-
-		if not ismouse and input ~= draginput then
+		if not gui.Enabled then
+			stop()
 			return
 		end
 
-		local delta = input.Position - dragstart
+		local target = framestart + getpointer(draginput) - dragstart
 		local limit = gui.AbsoluteSize - frame.AbsoluteSize
 
 		frame.Position = UDim2.fromOffset(
-			math.round(math.clamp(framestart.X + delta.X, 0, math.max(limit.X, 0))),
-			math.round(math.clamp(framestart.Y + delta.Y, 0, math.max(limit.Y, 0)))
+			math.round(math.clamp(target.X, 0, math.max(limit.X, 0))),
+			math.round(math.clamp(target.Y, 0, math.max(limit.Y, 0)))
 		)
 	end)
 
@@ -203,6 +211,16 @@ function library:window(options)
 		Parent = gui,
 	})
 
+	-- a visible modal button frees the mouse in games that lock it, such as first person ones
+	create("TextButton", {
+		Name = "unlockmouse",
+		BackgroundTransparency = 1,
+		Modal = true,
+		Size = UDim2.fromOffset(0, 0),
+		Text = "",
+		Parent = frame,
+	})
+
 	local content
 	for index, layer in layers do
 		local color, inset = layer[1], layer[2]
@@ -228,11 +246,32 @@ function library:window(options)
 
 	makedraggable(window)
 
+	gui.Enabled = library.open
+
 	if not library.hidecursor then
 		createcursor()
+
+		connect(userinputservice.InputBegan, function(input)
+			if input.KeyCode == library.togglekey and not userinputservice:GetFocusedTextBox() then
+				library:toggle()
+			end
+		end)
 	end
 
 	return window
+end
+
+-- shows or hides every window, or flips between the two when called without a value
+function library:toggle(open)
+	if open == nil then
+		open = not library.open
+	end
+
+	library.open = open
+
+	for _, window in library.windows do
+		window.gui.Enabled = open
+	end
 end
 
 function library:unload()

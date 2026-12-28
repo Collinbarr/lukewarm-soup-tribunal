@@ -9,5 +9,7 @@ local window = getgenv().library:window()
 ```
 
 - `library:window({ size = Vector2.new(450, 580) })` makes a draggable window and returns `gui`, `frame` and `content`
+- right control shows or hides the ui, change it with `library.togglekey`
+- `library:toggle()` does the same from a script
 - `library:unload()` removes everything
 - `library.theme` holds the colors, change them before making a window
