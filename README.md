@@ -18,6 +18,7 @@ section:toggle({ name = "option", default = true, callback = print })
 - `section:slider({ name, min, max, default, step, suffix, callback })` adds a slider, `slider:set(50)` changes it and `slider.value` reads it
 - `section:button({ name, callback })` adds a button, give it 2 or 3 tables to put that many in one row: `section:button({ name = "save" }, { name = "load" })`
 - `section:colorpicker({ name, default, alpha, callback })` adds a color swatch that opens a picker, `picker:set(color, alpha)` changes it, `picker.color` and `picker.alpha` read it. alpha goes from 0, invisible, to 1, solid, and `alpha = false` leaves it out. right click it to copy or paste the color
+- `toggle:colorpicker({ name, default, alpha, callback })` adds a color picker to the right of a toggle, in the same row. a toggle can have more than one
 - `section:dropdown({ name, items, default, callback })` adds a dropdown and `section:list({ name, items, default, rows, callback })` a scrolling list, `fill = true` makes the list and its section as tall as the page. both have `:set(item)`, `:setitems(items)` and `.value`
 - add `multi = true` to a dropdown or list to pick any number of items, then `default`, `:set`, `.value` and the callback use a list: `dropdown:set({ "head", "torso" })`
 - `section:textfield({ name, default, placeholder, callback })` adds a box to type in, the callback runs when typing ends. `field:set("text")` changes it and `field.value` reads it

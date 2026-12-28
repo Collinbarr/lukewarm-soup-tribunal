@@ -998,6 +998,13 @@ local function layouttoggle(toggle)
 		holder.Position = UDim2.new(1, -right - width, 0, 0)
 		right = right + width
 	end
+
+	-- swatches keep the order they were added in
+	local swatches = toggle.swatches or {}
+	for index = #swatches, 1, -1 do
+		swatches[index].Position = UDim2.new(1, -right - swatchwidth, 0, 0)
+		right = right + swatchwidth + 4
+	end
 	row.Size = UDim2.new(1, -right, 0, rowheight)
 end
 
@@ -2572,21 +2579,8 @@ do
 
 	local copiedcolor -- shared by every color picker, so a color can be pasted into another one
 
-	-- adds a color swatch that opens a color picker, right clicking it can copy and paste the color
-	-- options are name, default, alpha and callback, which gets the color and alpha
-	-- alpha = false leaves out the alpha bar
-	function sectionclass:colorpicker(options)
-		if self.ispopup then
-			error("a color picker can't be inside a settings popup", 2)
-		end
-
-		local row = createrow(self, options.name, rowheight)
-		row.Active = true
-
-		local label = createlabel(row, options.name, "textdim")
-		label.Position = UDim2.fromOffset(0, -1)
-		label.Size = UDim2.new(1, -swatchwidth - 6, 1, 0)
-
+	-- adds a swatch to the right of area that opens a color picker, the label lights up with it
+	local function createpicker(section, area, options, label)
 		-- looks like a filled toggle, with a checkerboard under the color
 		local box = create("Frame", {
 			Name = "swatch",
@@ -2595,7 +2589,7 @@ do
 			BorderSizePixel = 0,
 			Position = UDim2.new(1, 0, 0, (rowheight - boxsize) / 2),
 			Size = UDim2.fromOffset(swatchwidth, boxsize),
-			Parent = row,
+			Parent = area,
 		})
 		local checker = createlayer(box, "checkerlight", 1)
 		createchecker(checker, swatchwidth - 2, boxsize - 2, 3)
@@ -2608,7 +2602,7 @@ do
 		local alphatop = pickerpadding * 2 + squaresize
 
 		local picker = setmetatable({
-			window = self.window,
+			window = section.window,
 			hue = 0,
 			alpha = 1,
 			swatch = swatch,
@@ -2617,13 +2611,16 @@ do
 		local height = hasalpha and alphatop + pickerbarsize + pickerpadding or alphatop
 		local menu, menuchoice
 		local function update()
-			local popup = self.window.popup
+			if not label then
+				return
+			end
+			local popup = section.window.popup
 			local islit = picker.popup.hovered or popup == picker.popup or popup == menu
 			fadetext(label, islit and "text" or "textdim")
 		end
-		picker.popup = createpopup(self.window, row, height, update)
+		picker.popup = createpopup(section.window, area, height, update)
 
-		menu, menuchoice = createmenu(self.window, row, { "copy color", "paste color" }, update)
+		menu, menuchoice = createmenu(section.window, area, { "copy color", "paste color" }, update)
 		function menuchoice.callback(item)
 			if item == "copy color" then
 				copiedcolor = { color = picker.color, alpha = picker.alpha }
@@ -2689,8 +2686,49 @@ do
 
 		picker:set(options.default or Color3.new(1, 1, 1), hasalpha and options.alpha or 1)
 		picker.callback = options.callback -- added last so the default doesn't call it
-		addoption(self, options, picker)
+		addoption(section, options, picker)
 		return picker
+	end
+
+	-- adds a color swatch that opens a color picker, right clicking it can copy and paste the color
+	-- options are name, default, alpha and callback, which gets the color and alpha
+	-- alpha = false leaves out the alpha bar
+	function sectionclass:colorpicker(options)
+		if self.ispopup then
+			error("a color picker can't be inside a settings popup", 2)
+		end
+
+		local row = createrow(self, options.name, rowheight)
+		row.Active = true
+
+		local label = createlabel(row, options.name, "textdim")
+		label.Position = UDim2.fromOffset(0, -1)
+		label.Size = UDim2.new(1, -swatchwidth - 6, 1, 0)
+		return createpicker(self, row, options, label)
+	end
+
+	-- adds a color swatch to the right of the toggle, in the same row, and it can have more than one
+	-- the options are the same as for a section's color picker, the name is only used in configs
+	function toggleclass:colorpicker(options)
+		local section = self.section
+		if section.ispopup then
+			error("a toggle in a settings popup can't have a color picker", 2)
+		end
+
+		local area = create("Frame", {
+			Name = "color",
+			Active = true,
+			BackgroundTransparency = 1,
+			Size = UDim2.fromOffset(swatchwidth, rowheight),
+			Parent = self.holder,
+		})
+		self.swatches = self.swatches or {}
+		self.swatches[#self.swatches + 1] = area
+		layouttoggle(self)
+
+		local pickeroptions = table.clone(options or {})
+		pickeroptions.name = self.name .. "/" .. (pickeroptions.name or "color")
+		return createpicker(section, area, pickeroptions)
 	end
 end
 
@@ -4380,14 +4418,11 @@ end
 				isvisible = false
 			end
 
-			local alpha = piece.iscolored and menu.alphas[piece.part] or 1
+			local alpha = piece.gradient and menu.alphas[piece.part] or 1
 			local transparency = isvisible and 1 - alpha or 1
 			if piece.transparency ~= transparency then
 				piece.transparency = transparency
 				animate(piece.instance, hovertween, { [piece.property] = transparency })
-			end
-			if piece.iscolored then
-				piece.instance[piece.colorproperty] = menu.colors[piece.part]
 			end
 		end
 
@@ -4395,7 +4430,97 @@ end
 		self.labels.distance.Text = menu.distance
 		self.labels.item.Text = menu.item
 		self.labels.healthnumber.Text = tostring(math.round(menu.health * 100))
+		self:colorize(true)
 		self:updatetitle()
+	end
+
+	-- goes from the first color to the second and back once per round, 0 and 1 are both the first one
+	local function mix(first, second, round)
+		return first:Lerp(second, 0.5 - 0.5 * math.cos(round * math.pi * 2))
+	end
+
+	-- the colors along something that covers a part of a round
+	local function getwave(first, second, start, length)
+		local keypoints = {}
+		for step = 0, 8 do
+			keypoints[step + 1] = ColorSequenceKeypoint.new(step / 8, mix(first, second, start + length * step / 8))
+		end
+		return ColorSequence.new(keypoints)
+	end
+
+	-- how each part of the esp moves its gradient, they get the piece, both colors and the round it's at
+	local movers = {}
+
+	-- text scrolls sideways
+	local function scrolltext(piece, first, second, round)
+		local length = math.max(piece.instance.Size.X.Offset / 90, 0.3)
+		piece.gradient.Color = getwave(first, second, -round, length)
+	end
+	for _, name in { "name", "distance", "item", "healthnumber", "flags" } do
+		movers[name] = scrolltext
+	end
+
+	function movers.health(piece, first, second, round)
+		piece.gradient.Color = getwave(first, second, -round, 1)
+	end
+	movers.chams = movers.health
+	movers.tracer = movers.health
+
+	-- moves down the whole body instead of along each bone
+	function movers.skeleton(piece, first, second, round)
+		local from, to = piece.instance:GetAttribute("from"), piece.instance:GetAttribute("to")
+		if from and to then
+			piece.gradient.Color = ColorSequence.new(mix(first, second, from - round), mix(first, second, to - round))
+		end
+	end
+
+	-- one gradient over the whole box that spins around its middle, each line shows the part it's on
+	function movers.box(piece, first, second, round, preview)
+		local line = piece.instance
+		if not line.Visible then
+			return
+		end
+
+		local angle = round * math.pi * 2
+		local direction = Vector2.new(math.cos(angle), math.sin(angle))
+		local half = preview.boxsize / 2
+		local reach = half.Magnitude -- the same at every angle, so it spins evenly
+		local start = Vector2.new(line.Position.X.Offset, line.Position.Y.Offset) - preview.boxcorner - half
+		local length = Vector2.new(line.Size.X.Offset, line.Size.Y.Offset)
+		local isupright = length.Y > length.X
+		local stop = start + (isupright and Vector2.new(0, length.Y) or Vector2.new(length.X, 0))
+
+		piece.gradient.Rotation = isupright and 90 or 0
+		piece.gradient.Color = ColorSequence.new(
+			first:Lerp(second, math.clamp(0.5 + start:Dot(direction) / reach / 2, 0, 1)),
+			first:Lerp(second, math.clamp(0.5 + stop:Dot(direction) / reach / 2, 0, 1))
+		)
+	end
+
+	-- spins the top and bottom colors
+	function movers.fill(piece, _, _, round)
+		piece.gradient.Rotation = 90 + round * 360 % 360
+	end
+
+	-- colors everything that has a moving gradient, or all of it
+	function previewclass:colorize(isall)
+		local menu = self.menu
+		for _, piece in self.pieces do
+			local part = piece.part
+			if piece.gradient and (isall or menu.moving[part] and menu.visible[part]) then
+				local first, second = menu.colors[part], menu.seconds[part]
+				if part == "fill" then
+					piece.gradient.Color = ColorSequence.new(first, second)
+					piece.gradient.Transparency = NumberSequence.new(1 - menu.topalpha, 1 - menu.bottomalpha)
+					piece.gradient.Rotation = 90
+				elseif not menu.moving[part] then
+					piece.gradient.Color = ColorSequence.new(first)
+				end
+				if menu.moving[part] then
+					movers[part](piece, first, second, self.round, self)
+				end
+			end
+		end
 	end
 
 	function previewclass:updatetitle()
@@ -4479,6 +4604,7 @@ end
 		end
 		local left, top = math.floor(first.X) - 2, math.floor(first.Y) - 4
 		local width, height = math.ceil(last.X) + 2 - left, math.ceil(last.Y) + 2 - top
+		self.boxcorner, self.boxsize = Vector2.new(left, top), Vector2.new(width, height)
 		self:drawbox(left, top, width, height)
 
 		local filled = math.round(height * menu.health)
@@ -4489,6 +4615,15 @@ end
 		self.healthbar.Position = UDim2.fromOffset(left - 6, top + height - filled)
 		self.healthbar.Size = UDim2.fromOffset(2, filled)
 		self.labels.healthnumber.Position = UDim2.fromOffset(left - 10, top + height - filled - 7)
+
+		-- as big as their text, so a gradient covers all of it. an even width keeps centered text sharp
+		for _, label in self.labels do
+			local bounds = label.TextBounds
+			local labelsize = UDim2.fromOffset(math.ceil(bounds.X / 2) * 2, math.max(math.ceil(bounds.Y), 14))
+			if label.Size ~= labelsize then
+				label.Size = labelsize
+			end
+		end
 
 		local middle = left + math.floor(width / 2)
 		self.labels.name.Position = UDim2.fromOffset(middle, top - 18)
@@ -4504,11 +4639,11 @@ end
 		if menu.visible.skeleton then
 			for _, bone in self.bones do
 				local points = bone.points
-				setdiagonal(
-					bone,
-					self:project(points[1].part.CFrame * points[1].offset),
-					self:project(points[2].part.CFrame * points[2].offset)
-				)
+				local from = self:project(points[1].part.CFrame * points[1].offset)
+				local to = self:project(points[2].part.CFrame * points[2].offset)
+				setdiagonal(bone, from, to)
+				bone.front:SetAttribute("from", (from.Y - top) / height)
+				bone.front:SetAttribute("to", (to.Y - top) / height)
 			end
 		end
 		setdiagonal(self.tracer, Vector2.new(size.X / 2, size.Y), Vector2.new(middle, below + 3))
@@ -4521,7 +4656,7 @@ end
 	end
 
 	-- runs every frame, shows the menu of the page that's open
-	function previewclass:step()
+	function previewclass:step(delta)
 		local shown
 		if library.open and not library.ismenuopen then
 			for _, menu in self.menus do
@@ -4552,6 +4687,10 @@ end
 		if self.model and (self.angle ~= self.drawnangle or now - self.drawntime >= 1 / 60) then
 			self.drawnangle, self.drawntime = self.angle, now
 			self:draw()
+		end
+		if self.model then
+			self.round = (self.round + delta * shown.speed) % 1
+			self:colorize()
 		end
 	end
 
@@ -4611,6 +4750,9 @@ end
 			angle = math.rad(200), -- turned a little to the side
 			isdocked = true,
 			drawntime = 0,
+			round = 0, -- how far the gradients are, from 0 to 1
+			boxcorner = Vector2.zero,
+			boxsize = Vector2.one,
 			menus = {},
 			pressables = {},
 			pieces = {},
@@ -4628,17 +4770,18 @@ end
 		})
 
 		-- remembers what fades with a part of the esp, colored ones get the color picked for that part
-		local function addpiece(part, instance, property, colorproperty, needs)
+		local function addpiece(part, instance, property, iscolored, needs)
 			instance[property] = 1
 			preview.pieces[#preview.pieces + 1] = {
 				part = part,
 				instance = instance,
 				property = property,
-				colorproperty = colorproperty,
-				iscolored = colorproperty ~= nil,
+				-- colored pieces are white, their gradient has the color
+				gradient = iscolored and create("UIGradient", { Parent = instance }) or nil,
 				needs = needs,
 				transparency = 1,
 			}
+			return preview.pieces[#preview.pieces].gradient
 		end
 
 		local function addframe(part, color, zindex, iscolored, needs)
@@ -4649,7 +4792,7 @@ end
 				ZIndex = zindex,
 				Parent = canvas,
 			})
-			addpiece(part, piece, "BackgroundTransparency", iscolored and "BackgroundColor3" or nil, needs)
+			addpiece(part, piece, "BackgroundTransparency", iscolored, needs)
 			return piece
 		end
 
@@ -4662,13 +4805,8 @@ end
 			return line
 		end
 
-		addpiece("chams", flatviewport, "ImageTransparency", "ImageColor3")
+		addpiece("chams", flatviewport, "ImageTransparency", true).Rotation = 90
 		preview.fill = addframe("fill", white, 1, true, "box")
-		create("UIGradient", {
-			Rotation = 90,
-			Transparency = NumberSequence.new(0.85, 0),
-			Parent = preview.fill,
-		})
 		preview.tracer = addline("tracer", 2, true)
 		for index = 1, #bones do
 			preview.bones[index] = addline("skeleton", 4, true)
@@ -4680,8 +4818,9 @@ end
 		preview.healthback = addframe("health", black, 6) -- the 1px outline
 		preview.healthtrack = addframe("health", Color3.fromRGB(45, 45, 45), 7)
 		preview.healthbar = addframe("health", white, 8, true)
+		preview.healthbar.UIGradient.Rotation = 90
 
-		local function addtext(name, anchorx, alignment, iscolored, needs)
+		local function addtext(name, anchorx, alignment, needs)
 			local label = create("TextLabel", {
 				Name = name,
 				AnchorPoint = Vector2.new(anchorx, 0),
@@ -4695,17 +4834,16 @@ end
 				Parent = canvas,
 			})
 			local stroke = create("UIStroke", { Color = black, LineJoinMode = Enum.LineJoinMode.Miter, Parent = label })
-			addpiece(name, label, "TextTransparency", iscolored and "TextColor3" or nil, needs)
+			addpiece(name, label, "TextTransparency", true, needs)
 			addpiece(name, stroke, "Transparency", nil, needs)
 			preview.labels[name] = label
 			return label
 		end
-		addtext("name", 0.5, Enum.TextXAlignment.Center, true)
+		addtext("name", 0.5, Enum.TextXAlignment.Center)
 		addtext("distance", 0.5, Enum.TextXAlignment.Center)
 		addtext("item", 0.5, Enum.TextXAlignment.Center)
-		addtext("healthnumber", 1, Enum.TextXAlignment.Right, false, "health")
-		local flags = addtext("flags", 0, Enum.TextXAlignment.Left, true)
-		flags.Size = UDim2.fromOffset(60, 40)
+		addtext("healthnumber", 1, Enum.TextXAlignment.Right, "health")
+		local flags = addtext("flags", 0, Enum.TextXAlignment.Left)
 		flags.TextYAlignment = Enum.TextYAlignment.Top
 		flags.Text = "idle\nr15"
 
@@ -4718,8 +4856,8 @@ end
 			end, function() end)
 		end)
 		makedraggable(preview)
-		connect(runservice.RenderStepped, function()
-			preview:step()
+		connect(runservice.RenderStepped, function(delta)
+			preview:step(delta)
 		end)
 
 		title.RichText = true
@@ -4758,6 +4896,11 @@ end
 			visible = {},
 			colors = {},
 			alphas = {},
+			seconds = {}, -- the other color of each gradient
+			moving = {}, -- which gradients are on
+			speed = 0.5, -- rounds per second
+			topalpha = 0.05,
+			bottomalpha = 0.35,
 		}
 		preview.menus[#preview.menus + 1] = menu
 
@@ -4767,10 +4910,32 @@ end
 			end
 		end
 
-		-- a toggle for a part of the esp, with a color under it when there is one
-		local function addpart(section, name, part, isdefault, partcolor, alpha)
+		-- a toggle that animates a part's color to a second one and back
+		local function addgradient(toggle, part, second, isdefault)
+			menu.seconds[part], menu.moving[part] = second, isdefault == true
+			toggle
+				:children()
+				:toggle({
+					name = "gradient",
+					default = isdefault,
+					callback = function(value)
+						menu.moving[part] = value
+						update()
+					end,
+				})
+				:colorpicker({
+					default = second,
+					alpha = false,
+					callback = function(value)
+						menu.seconds[part] = value
+						update()
+					end,
+				})
+		end
+
+		local function addtoggle(section, name, part, isdefault)
 			menu.visible[part] = isdefault
-			local toggle = section:toggle({
+			return section:toggle({
 				name = name,
 				default = isdefault,
 				callback = function(value)
@@ -4778,19 +4943,22 @@ end
 					update()
 				end,
 			})
-			if partcolor then
-				menu.colors[part], menu.alphas[part] = partcolor, alpha or 1
-				toggle:children():colorpicker({
-					name = "color",
-					default = partcolor,
-					alpha = alpha or false,
-					callback = function(value, newalpha)
-						menu.colors[part] = value
-						menu.alphas[part] = alpha and newalpha or 1
-						update()
-					end,
-				})
-			end
+		end
+
+		-- a toggle for a part of the esp with its color in the same row and a gradient under it
+		local function addpart(section, name, part, isdefault, first, second, ismoving, alpha)
+			menu.colors[part], menu.alphas[part] = first, alpha or 1
+			local toggle = addtoggle(section, name, part, isdefault)
+			toggle:colorpicker({
+				default = first,
+				alpha = alpha or false,
+				callback = function(value, newalpha)
+					menu.colors[part] = value
+					menu.alphas[part] = alpha and newalpha or 1
+					update()
+				end,
+			})
+			addgradient(toggle, part, second, ismoving)
 			return toggle
 		end
 
@@ -4803,31 +4971,77 @@ end
 				update()
 			end,
 		})
-		main:toggle({
+		local settings = main:toggle({
 			name = "preview",
 			default = true,
 			callback = function(value)
 				menu.haspreview = value
 			end,
+		}):settings()
+		settings:slider({
+			name = "health",
+			default = math.round(menu.health * 100),
+			suffix = "%",
+			callback = function(value)
+				menu.health = value / 100
+				update()
+			end,
+		})
+		settings:slider({
+			name = "gradient speed",
+			default = menu.speed * 100,
+			suffix = "%",
+			callback = function(value)
+				menu.speed = value / 100
+			end,
 		})
 
 		local boxes = self:section("box", "left")
-		local box = addpart(boxes, "box", "box", true, color):children()
+		local box = addpart(boxes, "box", "box", true, color, white, true):children()
 		box:dropdown({
 			name = "style",
 			items = { "full", "corners" },
 			default = "full",
 			callback = function(value)
 				menu.boxstyle = value or "full"
+				update()
 			end,
 		})
-		addpart(box, "fill", "fill", true, color, 0.25)
+
+		-- the fill has a color for the top and one for the bottom, its gradient is always there but can spin
+		menu.colors.fill, menu.seconds.fill, menu.moving.fill = color, color, false
+		local fill = addtoggle(box, "fill", "fill", true)
+		fill:colorpicker({
+			name = "top",
+			default = color,
+			alpha = menu.topalpha,
+			callback = function(value, alpha)
+				menu.colors.fill, menu.topalpha = value, alpha
+				update()
+			end,
+		})
+		fill:colorpicker({
+			name = "bottom",
+			default = color,
+			alpha = menu.bottomalpha,
+			callback = function(value, alpha)
+				menu.seconds.fill, menu.bottomalpha = value, alpha
+				update()
+			end,
+		})
+		fill:children():toggle({
+			name = "spin",
+			callback = function(value)
+				menu.moving.fill = value
+				update()
+			end,
+		})
 
 		local info = self:section("info", "right")
-		addpart(info, "name", "name", true, white)
-		local health = addpart(info, "health bar", "health", true):children()
+		addpart(info, "name", "name", true, white, color, true)
+		local health = addtoggle(info, "health bar", "health", true)
 		for _, level in { "high", "mid", "low" } do
-			health:colorpicker({
+			health:children():colorpicker({
 				name = level,
 				default = menu.healthcolors[level],
 				alpha = false,
@@ -4837,24 +5051,16 @@ end
 				end,
 			})
 		end
-		addpart(health, "number", "healthnumber", true)
-		health:slider({
-			name = "preview health",
-			default = math.round(menu.health * 100),
-			suffix = "%",
-			callback = function(value)
-				menu.health = value / 100
-				update()
-			end,
-		})
-		addpart(info, "distance", "distance", true)
-		addpart(info, "held item", "item", true)
-		addpart(info, "flags", "flags", false, white)
+		addgradient(health, "health", white, true)
+		addpart(health:children(), "number", "healthnumber", true, white, color)
+		addpart(info, "distance", "distance", true, white, color)
+		addpart(info, "held item", "item", true, white, color)
+		addpart(info, "flags", "flags", false, white, color)
 
 		local body = self:section("body", "left")
-		addpart(body, "skeleton", "skeleton", false, white)
-		addpart(body, "chams", "chams", false, color, 0.6)
-		addpart(body, "tracer", "tracer", false, color)
+		addpart(body, "skeleton", "skeleton", false, white, color)
+		addpart(body, "chams", "chams", false, color, white, false, 0.6)
+		addpart(body, "tracer", "tracer", false, color, white)
 
 		return menu
 	end
