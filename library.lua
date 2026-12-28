@@ -39,13 +39,16 @@ local library = {
 }
 
 local assetfolder = "SpectralScripts/assets"
+local fonturl =
+	"https://raw.githubusercontent.com/AllskyTeam/allsky/c8b8ab092956905802d29df683b117d0340a10ec/config_repo/overlay/system_fonts/"
 
 local textsize = 14
 local accentheight = 2
 local headerheight = 24
 local edge = 8 -- space between the window border and the panel
-local sidebarwidth = 84
+local sidebarwidth = 96
 local tabheight = 24
+local tabgap = 2
 local subtabbarheight = 24
 local contentpadding = 8
 local rowheight = 18
@@ -61,29 +64,43 @@ for _, folder in { "SpectralScripts", assetfolder } do
 	end
 end
 
--- verdana can't be shared in the repo, so it loads from the assets folder
--- copy verdana.ttf and verdanab.ttf there from C:/Windows/Fonts
+-- downloads a font the first time it's needed and returns its path on disk
+local function getfontfile(name)
+	local path = assetfolder .. "/" .. name
+
+	if not isfile(path) then
+		local data = game:HttpGet(fonturl .. name)
+		if data:sub(1, 4) ~= "\0\1\0\0" then -- every ttf file starts with these bytes
+			error("could not download " .. name)
+		end
+		writefile(path, data)
+	end
+
+	return path
+end
+
 local function loadverdana()
 	local function getface(name, weight, file)
 		return {
 			name = name,
 			weight = weight,
 			style = "normal",
-			assetId = getcustomasset(assetfolder .. "/" .. file),
+			assetId = getcustomasset(getfontfile(file)),
 		}
 	end
 
 	-- roblox loads custom fonts through a json file that points at the ttf files
 	-- it's rewritten every run because getcustomasset ids can change between sessions
 	local path = assetfolder .. "/verdana.json"
-	local faces = { getface("Regular", 400, "verdana.ttf"), getface("Bold", 700, "verdanab.ttf") }
+	local faces = { getface("Regular", 400, "Verdana.ttf"), getface("Bold", 700, "Verdana_Bold.ttf") }
 	writefile(path, httpservice:JSONEncode({ name = "verdana", faces = faces }))
 	return getcustomasset(path)
 end
 
-local fontfamily = "rbxasset://fonts/families/Arimo.json"
-if isfile(assetfolder .. "/verdana.ttf") and isfile(assetfolder .. "/verdanab.ttf") then
-	fontfamily = loadverdana()
+local isfontloaded, fontfamily = pcall(loadverdana)
+if not isfontloaded then
+	warn("using arimo instead of verdana: " .. tostring(fontfamily))
+	fontfamily = "rbxasset://fonts/families/Arimo.json"
 end
 library.font = Font.new(fontfamily, Enum.FontWeight.Regular)
 library.boldfont = Font.new(fontfamily, Enum.FontWeight.Bold)
@@ -455,7 +472,7 @@ local function layouttabs(owner)
 			tab.button.Position = UDim2.fromOffset(left + index - 1, 0)
 			tab.button.Size = UDim2.new(0, right - left, 1, 0)
 		else
-			tab.button.Position = UDim2.fromOffset(0, (index - 1) * tabheight)
+			tab.button.Position = UDim2.fromOffset(0, (index - 1) * (tabheight + tabgap))
 			tab.button.Size = UDim2.new(1, 0, 0, tabheight)
 		end
 	end
@@ -490,17 +507,15 @@ local function createtab(owner, name, window, pageparent)
 
 	if issubtab then
 		tab.gradient = setcolors(button, library.theme.tablight, library.theme.tabdark, 90)
-		tab.label = createlabel(button, name, "textdim")
-		tab.label.TextXAlignment = Enum.TextXAlignment.Center
 	else
 		-- the selected tab gets the same box as a selected subtab
-		tab.indicator = createlayer(button, "outline", 4, 0, 4, 0)
+		tab.indicator = createlayer(button, "outline", 0)
 		local fill = createlayer(createlayer(tab.indicator, "border", 1), "tabdark", 1)
 		setcolors(fill, library.theme.tablight, library.theme.tabdark, 270)
-		tab.label = createlabel(button, name, "textdim")
-		tab.label.Position = UDim2.fromOffset(11, 0)
-		tab.label.Size = UDim2.new(1, -11, 1, 0)
 	end
+
+	tab.label = createlabel(button, name, "textdim")
+	tab.label.TextXAlignment = Enum.TextXAlignment.Center
 	owner.tabs[#owner.tabs + 1] = tab
 
 	makepressable(window, button, function(ishovered)
@@ -713,8 +728,8 @@ function library:window(options)
 	local tabholder = create("Frame", {
 		Name = "tabs",
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(0, 4),
-		Size = UDim2.new(0, sidebarwidth, 1, -4),
+		Position = UDim2.fromOffset(contentpadding, contentpadding),
+		Size = UDim2.new(0, sidebarwidth - contentpadding * 2, 1, -contentpadding * 2),
 		Parent = background,
 	})
 

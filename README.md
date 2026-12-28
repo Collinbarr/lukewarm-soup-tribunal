@@ -20,6 +20,6 @@ section:toggle({ name = "option", default = true, callback = print })
 - `library:unload()` removes everything
 - `library.theme` holds the colors, change them before making a window
 
-assets live in `SpectralScripts/assets` in your executor's workspace folder.
+assets are saved to `SpectralScripts/assets` in your executor's workspace folder the first time the library runs.
 
-the font is verdana, which can't be shared here. copy `verdana.ttf` and `verdanab.ttf` from `C:/Windows/Fonts` into that folder, or the library uses roblox's built-in arimo.
+the font is verdana by microsoft, downloaded from the [allsky](https://github.com/AllskyTeam/allsky) repo. if that fails, the library uses roblox's built-in arimo.
