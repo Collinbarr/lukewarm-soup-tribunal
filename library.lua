@@ -28,6 +28,9 @@ local library = {
 	shineenabled = true,
 	shineparts = { "accent bar", "title", "groupboxes", "overlays", "notifications" }, -- what has a shine, change it with setshineparts
 	togglekey = Enum.KeyCode.RightControl,
+	builds = { "developer", "free", "premium" }, -- what the build in the top right can be
+	build = "developer", -- change it with setbuild
+	buildlabels = {}, -- functions that show the new one when it changes
 	overlays = {},
 	notifications = {}, -- the ones on the screen, oldest first
 	ismenuopen = guiservice.MenuIsOpen, -- roblox's escape menu, everything hides while it's open
@@ -6040,14 +6043,38 @@ local function createpanel(order, position, size, glintwidth, glow, shinepart)
 end
 
 -- puts text with its second half in the accent color on a label, and keeps it up to date with the theme
+-- secondhalf can be a function that returns the text, calling what this returns shows it again
 local function setaccenttext(label, firsthalf, secondhalf)
 	label.RichText = true
 	local function update()
 		local accent = library.theme.accent:ToHex()
-		label.Text = string.format('%s<font color="#%s">%s</font>', firsthalf, accent, secondhalf)
+		local second = type(secondhalf) == "function" and secondhalf() or secondhalf
+		label.Text = string.format('%s<font color="#%s">%s</font>', firsthalf, accent, second)
 	end
 	update()
 	themehooks[#themehooks + 1] = update
+	return update
+end
+
+-- changes the build in the menu and the watermark, it's one of library.builds
+-- returns false for anything else, and then it stays how it was
+function library:setbuild(build)
+	build = string.lower(tostring(build))
+	if not table.find(library.builds, build) then
+		return false
+	end
+	library.build = build
+	for _, update in library.buildlabels do
+		update()
+	end
+	return true
+end
+
+function library.addbuildlabel(label, build)
+	library:setbuild(build)
+	library.buildlabels[#library.buildlabels + 1] = setaccenttext(label, "build ~ ", function()
+		return library.build
+	end)
 end
 
 -- shows or hides everything that should be
@@ -6411,7 +6438,7 @@ do
 		title.FontFace = library.boldfont
 		paint(title, "TextColor3", "text")
 		setaccenttext(title, options.title or "spectral", options.accenttitle or "scripts")
-		setaccenttext(partsbyname.build.label, "build ~ ", options.build or "developer")
+		library.addbuildlabel(partsbyname.build.label, options.build)
 
 		local function settext(name, text)
 			local part = partsbyname[name]
@@ -7383,7 +7410,7 @@ function library:window(options)
 	build.Visible = not ishorizontal -- the tabs are there
 
 	setaccenttext(title, firsthalf, secondhalf)
-	setaccenttext(build, "build ~ ", options.build or "developer")
+	library.addbuildlabel(build, options.build)
 
 	local panel = createlayer(surface, "border", edge, accentheight + header, edge, edge)
 	local background = createlayer(createlayer(panel, "outline", 1), "surface", 1)
@@ -9759,6 +9786,7 @@ function library:unload()
 	table.clear(library.shines)
 	table.clear(library.options)
 	table.clear(library.entries)
+	table.clear(library.buildlabels)
 	table.clear(library.riskylabels)
 	table.clear(library.extensions)
 	table.clear(library.scopes)

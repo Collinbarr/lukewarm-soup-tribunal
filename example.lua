@@ -6,7 +6,7 @@ local players = cloneref(game:GetService("Players"))
 local window = library:window({
 	title = "spectral",
 	accenttitle = "scripts", -- shown in the accent color
-	build = "developer", -- in the top right
+	build = "developer", -- in the top right, "developer", "free" or "premium"
 	size = Vector2.new(560, 480),
 	minsize = Vector2.new(360, 260), -- drag the bottom right corner to resize it
 	maxsize = Vector2.new(1000, 800),
@@ -239,7 +239,7 @@ cosmetics:section("your own", "right"):shader({
 local uisettings = configs:subtab("ui settings")
 
 -- these stay on the screen when the ui is closed, drag them while it's open
-local watermark = library:watermark({ title = "spectral", accenttitle = "scripts", build = "developer" })
+local watermark = library:watermark({ title = "spectral", accenttitle = "scripts" })
 local hotkeylist = library:hotkeylist()
 
 -- messages in the bottom right corner, new ones push the others up

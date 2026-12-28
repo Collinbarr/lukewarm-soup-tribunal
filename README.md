@@ -45,6 +45,7 @@ the default doesn't run the callback. give an option `save = false` to leave it 
 ## everything there is
 
 - `library:window({ title = "spectral", accenttitle = "scripts", build = "developer", size = Vector2.new(560, 480), minsize, maxsize })` makes a draggable window. the bottom right corner resizes it between `minsize` and `maxsize`, `resizable = false` turns that off and `window:setsize(600, 500)` does it from a script. `horizontal = true` puts the tabs beside the title instead of in a sidebar
+- `build` is `"developer"`, `"free"` or `"premium"`, anything else is ignored. `library:setbuild("premium")` changes it later, in the menu and the watermark, and `library.build` reads it
 - `window:tab("combat")` adds a tab to the sidebar, `window:tab("configs", "bottom")` pins one to the bottom, `tab:subtab("general")` adds a subtab under it
 - `tab:section("main", "left")` adds a titled box to a tab or subtab, on the left or right. each side scrolls by itself when it's too long. narrow pages put the right side under the left and scroll as one
 - `section:toggle({ name, default, callback })` adds an on/off box, `toggle:set(true)` changes it and `toggle.value` reads it
