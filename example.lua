@@ -86,6 +86,16 @@ for _, tab in { combat, render, environment, character } do
 		end,
 	})
 
+	local keys = general:section("hotkeys", "left")
+	keys:hotkey({
+		name = "hotkey", -- press it to pick a key, right click it to pick hold, toggle or always
+		default = Enum.KeyCode.E,
+		mode = "toggle",
+		callback = function(isactive)
+			print("hotkey is", isactive)
+		end,
+	})
+
 	local function press(name)
 		return function()
 			print("pressed", name)

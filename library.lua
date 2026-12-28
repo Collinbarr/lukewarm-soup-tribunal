@@ -104,6 +104,8 @@ local patterntransparency = 0.91
 local shadowsize = 24 -- how far the window's shadow reaches
 local cogsize = 12 -- the same size as the image, scaling it would blur it
 local popupwidth = 150
+local menuwidth = 96 -- right click menus
+local keyheight = 16 -- the box that shows a hotkey
 local popuppadding = 5
 local popupgap = 4
 local pickerpadding = 6 -- space around and between the parts of a color picker
@@ -195,7 +197,7 @@ local function getimage(name, assetid)
 end
 
 local cogimage = getimage("cogsmooth.png", "rbxassetid://94267267860011")
-local patternimage = getimage("contours.png", "rbxassetid://114410853227623")
+local patternimage = getimage("facets.png", "rbxassetid://119075931048503")
 local shadowimage = getimage("shadow.png", "rbxassetid://120339600492523")
 
 local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
@@ -726,7 +728,9 @@ local function layoutpopup(popup)
 
 	local width, x, y = popupwidth, nil, nil
 	if popup.isdropdown then
-		width, x, y = button.AbsoluteSize.X, corner.X, corner.Y + button.AbsoluteSize.Y + 2
+		width = popup.width or button.AbsoluteSize.X
+		x = corner.X + button.AbsoluteSize.X - width
+		y = corner.Y + button.AbsoluteSize.Y + 2
 		if y + height > limit.Y then
 			y = corner.Y - 2 - height
 		end
@@ -753,9 +757,9 @@ local function openpopup(popup)
 	layoutpopup(popup)
 end
 
--- makes an empty popup that button opens and closes, its height follows popup.content
+-- makes an empty popup, its height follows popup.content
 -- update(islit, isopen) runs when the button is hovered and when the popup opens or closes
-local function createpopup(window, button, height, update)
+local function createemptypopup(window, button, height, update)
 	local clip = create("Frame", {
 		Name = "popup",
 		Active = true,
@@ -782,16 +786,35 @@ local function createpopup(window, button, height, update)
 		hovered = false,
 		update = update,
 	}
+	return popup
+end
+
+local function togglepopup(popup)
+	if popup.window.popup == popup then
+		closepopup(popup.window)
+	else
+		openpopup(popup)
+	end
+end
+
+-- closes a frame later, so the press doesn't also reach what's behind the popup
+local function closepopupsoon(popup)
+	task.delay(0, function()
+		if popup.window.popup == popup then
+			closepopup(popup.window)
+		end
+	end)
+end
+
+-- a popup that opens and closes when its button is pressed
+local function createpopup(window, button, height, update)
+	local popup = createemptypopup(window, button, height, update)
 
 	makepressable(window, button, function(ishovered)
 		popup.hovered = ishovered
 		updatepopup(popup)
 	end, function()
-		if window.popup == popup then
-			closepopup(window)
-		else
-			openpopup(popup)
-		end
+		togglepopup(popup)
 	end)
 
 	return popup
@@ -1508,6 +1531,40 @@ local function createchoice(window, parent, multi, onpick)
 	return choice
 end
 
+-- the space for a list in a popup, inside of its outline
+local function createholder(popup)
+	return create("Frame", {
+		Name = "holder",
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(2, 2),
+		Size = UDim2.new(1, -4, 1, -4),
+		Parent = popup.content,
+	})
+end
+
+-- a list of choices that opens under a row when it's right clicked
+-- canopen can return false to keep it closed, returns the popup and the list
+local function createmenu(window, row, items, update, canopen)
+	local popup = createemptypopup(window, row, #items * rowheight + 4, update)
+	popup.isdropdown = true
+	popup.width = menuwidth
+
+	local choice = createchoice(window, createholder(popup), false, function()
+		closepopupsoon(popup)
+	end)
+	choice:setitems(items)
+
+	connect(row.InputBegan, function(input)
+		if input.UserInputType ~= Enum.UserInputType.MouseButton2 or isinpopup(window, input.Position) then
+			return
+		end
+		if not canopen or canopen() then
+			togglepopup(popup)
+		end
+	end)
+	return popup, choice
+end
+
 -- a scrolling box of items, options are name, items, default, rows, multi and callback
 function sectionclass:list(options)
 	local rows = options.rows or listrows
@@ -1559,24 +1616,12 @@ function sectionclass:dropdown(options)
 	end)
 	popup.isdropdown = true
 
-	local holder = create("Frame", {
-		Name = "holder",
-		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(2, 2),
-		Size = UDim2.new(1, -4, 1, -4),
-		Parent = popup.content,
-	})
-	local dropdown = createchoice(window, holder, options.multi, function()
+	local dropdown = createchoice(window, createholder(popup), options.multi, function()
 		if options.multi then
 			return -- stays open to pick more
 		end
 
-		-- closes a frame later, so the press doesn't also reach what's behind the popup
-		task.delay(0, function()
-			if window.popup == popup then
-				closepopup(window)
-			end
-		end)
+		closepopupsoon(popup)
 	end)
 
 	function dropdown.onchange()
@@ -1905,6 +1950,249 @@ function sectionclass:textfield(options)
 	return field
 end
 
+local hotkeymodes = { "hold", "toggle", "always" }
+local hotkeys = {}
+local listening -- the hotkey that's waiting for a key
+
+local hotkeyclass = {}
+hotkeyclass.__index = hotkeyclass
+
+local function getkeyname(key)
+	if not key then
+		return "none"
+	end
+
+	local button = string.match(key.Name, "^MouseButton(%d)$")
+	if button then
+		return "mouse " .. button
+	end
+	-- number keys are called one, two and so on, their value is the character
+	if key.Value >= Enum.KeyCode.Zero.Value and key.Value <= Enum.KeyCode.Nine.Value then
+		return string.char(key.Value)
+	end
+	return string.lower((string.gsub(key.Name, "(%l)(%u)", "%1 %2")))
+end
+
+local function updatehotkey(hotkey)
+	local islistening = listening == hotkey
+	local isopen = hotkey.window.popup == hotkey.menu
+	local islit = hotkey.hovered or islistening or isopen
+
+	hotkey.keylabel.Text = islistening and "..." or getkeyname(hotkey.key)
+	paint(hotkey.border, "BackgroundColor3", islit and "accent" or "border", hovertween)
+	fadetext(hotkey.label, (islit or hotkey.active) and "text" or "textdim")
+	fadetext(hotkey.keylabel, (islistening or hotkey.active) and "accent" or islit and "text" or "textdim")
+end
+
+local function setactive(hotkey, isactive)
+	if isactive == hotkey.active then
+		return
+	end
+
+	hotkey.active = isactive
+	updatehotkey(hotkey)
+	if hotkey.callback then
+		task.spawn(hotkey.callback, isactive)
+	end
+end
+
+local function stoplistening()
+	local hotkey = listening
+	if hotkey then
+		listening = nil
+		updatehotkey(hotkey)
+	end
+end
+
+-- key is a keycode, a mouse button or nil for none, mode is "hold", "toggle" or "always"
+-- leaving one out keeps it how it is, use false to remove the key
+function hotkeyclass:set(key, mode)
+	if mode and not table.find(hotkeymodes, mode) then
+		error('hotkey mode must be "hold", "toggle" or "always"', 2)
+	end
+
+	if key ~= nil then
+		self.key = key or nil
+	end
+	if mode then
+		self.mode = mode
+		self.menuchoice:set(mode)
+	end
+
+	setactive(self, self.mode == "always")
+	updatehotkey(self)
+end
+
+function hotkeyclass:getsaved()
+	return { key = self.key and self.key.Name, mode = self.mode }
+end
+
+function hotkeyclass:setsaved(saved)
+	local key = false
+	if saved.key then
+		local list = string.find(saved.key, "^MouseButton") and Enum.UserInputType or Enum.KeyCode
+		key = list[saved.key]
+	end
+	self:set(key, saved.mode)
+end
+
+-- the key or mouse button an input is from, the left button can't be a hotkey because it presses everything
+local function getkey(input)
+	if input.UserInputType == Enum.UserInputType.Keyboard then
+		return input.KeyCode ~= Enum.KeyCode.Unknown and input.KeyCode or nil
+	end
+	if
+		input.UserInputType == Enum.UserInputType.MouseButton2
+		or input.UserInputType == Enum.UserInputType.MouseButton3
+	then
+		return input.UserInputType
+	end
+	return nil
+end
+
+local function bindkey(hotkey, key)
+	-- a frame later, so the same press doesn't also use the hotkey or hide the ui
+	task.delay(0, function()
+		if listening ~= hotkey then
+			return
+		end
+		listening = nil
+
+		if key == Enum.KeyCode.Backspace then
+			hotkey:set(false)
+		elseif key and key ~= Enum.KeyCode.Escape and key ~= library.togglekey then
+			hotkey:set(key)
+		end
+		updatehotkey(hotkey)
+	end)
+end
+
+connect(userinputservice.InputBegan, function(input, isused)
+	local key = getkey(input)
+	if listening then
+		if key or ispressed(input) then
+			bindkey(listening, key)
+		end
+		return
+	end
+
+	-- clicks on guis don't count, and neither does typing
+	local ismouse = input.UserInputType ~= Enum.UserInputType.Keyboard
+	if not key or (ismouse and isused) or userinputservice:GetFocusedTextBox() then
+		return
+	end
+
+	for _, hotkey in hotkeys do
+		if hotkey.key == key and hotkey.mode ~= "always" then
+			setactive(hotkey, hotkey.mode == "hold" or not hotkey.active)
+		end
+	end
+end)
+
+connect(userinputservice.InputEnded, function(input)
+	local key = getkey(input)
+	for _, hotkey in hotkeys do
+		if key and hotkey.key == key and hotkey.mode == "hold" then
+			setactive(hotkey, false)
+		end
+	end
+end)
+
+-- the release isn't seen while another program is in front
+connect(userinputservice.WindowFocusReleased, function()
+	for _, hotkey in hotkeys do
+		if hotkey.mode == "hold" then
+			setactive(hotkey, false)
+		end
+	end
+end)
+
+-- a key that turns something on and off, press it to pick a key and right click it to pick a mode
+-- options are name, default, mode and callback, which gets if the hotkey is active
+function sectionclass:hotkey(options)
+	if self.ispopup then
+		error("a hotkey can't be inside a settings popup", 2)
+	end
+
+	local window = self.window
+	local row = createrow(self, options.name, rowheight)
+	row.Active = true
+
+	local label = createlabel(row, options.name, "textdim")
+	label.Position = UDim2.fromOffset(0, -1)
+
+	local box = create("Frame", {
+		Name = "key",
+		AnchorPoint = Vector2.new(1, 0),
+		BackgroundColor3 = "outline",
+		BorderSizePixel = 0,
+		Position = UDim2.new(1, 0, 0, (rowheight - keyheight) / 2),
+		Size = UDim2.fromOffset(keyheight, keyheight),
+		Parent = row,
+	})
+	local border = createlayer(box, "border", 1)
+	local surface = createlayer(border, "control", 1)
+	addshade(surface)
+
+	local keylabel = createlabel(surface, "", "textdim")
+	keylabel.Name = "value"
+	keylabel.Position = UDim2.fromOffset(0, -1)
+	keylabel.TextSize = valuetextsize
+	keylabel.TextXAlignment = Enum.TextXAlignment.Center
+
+	-- the box is as wide as the name of the key needs
+	local function resize()
+		local width = math.max(math.ceil(keylabel.TextBounds.X) + 12, keyheight + 4)
+		animate(box, slidertween, { Size = UDim2.fromOffset(width, keyheight) })
+	end
+	connect(keylabel:GetPropertyChangedSignal("TextBounds"), resize)
+
+	local hotkey = setmetatable({
+		window = window,
+		mode = options.mode or "toggle",
+		active = false,
+		hovered = false,
+		label = label,
+		border = border,
+		keylabel = keylabel,
+	}, hotkeyclass)
+
+	hotkey.menu, hotkey.menuchoice = createmenu(window, row, hotkeymodes, function()
+		updatehotkey(hotkey)
+	end, function()
+		return listening == nil -- the right button is being picked as the key
+	end)
+
+	makepressable(window, row, function(ishovered)
+		hotkey.hovered = ishovered
+		updatehotkey(hotkey)
+	end, function()
+		closepopup(window)
+		-- a frame later, so this press isn't taken as the key
+		task.delay(0, function()
+			if listening ~= hotkey and library.open then
+				stoplistening()
+				listening = hotkey
+				updatehotkey(hotkey)
+			end
+		end)
+	end)
+
+	hotkey:set(options.default, hotkey.mode)
+	resize()
+
+	-- added last so the default doesn't call it
+	hotkey.callback = options.callback
+	function hotkey.menuchoice.callback(mode)
+		if mode ~= hotkey.mode then
+			hotkey:set(nil, mode)
+		end
+	end
+	hotkeys[#hotkeys + 1] = hotkey
+	addoption(self, options, hotkey)
+	return hotkey
+end
+
 -- a checkerboard that shows through see-through colors
 local function createchecker(parent, width, height, cellsize)
 	paint(parent, "BackgroundColor3", "checkerlight")
@@ -1978,7 +2266,9 @@ local function createmarker(parent, size)
 	return marker
 end
 
--- adds a color swatch that opens a color picker
+local copiedcolor -- shared by every color picker, so a color can be pasted into another one
+
+-- adds a color swatch that opens a color picker, right clicking it can copy and paste the color
 -- options are name, default, alpha and callback, which gets the color and alpha
 -- alpha = false leaves out the alpha bar
 function sectionclass:colorpicker(options)
@@ -1993,16 +2283,18 @@ function sectionclass:colorpicker(options)
 	label.Position = UDim2.fromOffset(0, -1)
 	label.Size = UDim2.new(1, -boxsize - 6, 1, 0)
 
-	-- as big as a toggle's box, with a checkerboard under the color
-	local checker = create("Frame", {
+	-- as big as a toggle's box and with the same outline, with a checkerboard under the color
+	local box = create("Frame", {
 		Name = "swatch",
 		AnchorPoint = Vector2.new(1, 0),
+		BackgroundColor3 = "outline",
 		BorderSizePixel = 0,
 		Position = UDim2.new(1, 0, 0, (rowheight - boxsize) / 2),
 		Size = UDim2.fromOffset(boxsize, boxsize),
 		Parent = row,
 	})
-	createchecker(checker, boxsize, boxsize, 4)
+	local checker = createlayer(createlayer(box, "border", 1), "checkerlight", 1)
+	createchecker(checker, boxsize - 4, boxsize - 4, 4)
 	local swatch = createlayer(checker, "shine", 0) -- shows the picked color
 	addshade(swatch)
 
@@ -2019,9 +2311,26 @@ function sectionclass:colorpicker(options)
 	}, pickerclass)
 	local hasalpha = options.alpha ~= false
 	local height = hasalpha and alphatop + pickerbarsize + pickerpadding or alphatop
-	picker.popup = createpopup(self.window, row, height, function(islit)
+	local menu, menuchoice
+	local function update()
+		local popup = self.window.popup
+		local islit = picker.popup.hovered or popup == picker.popup or popup == menu
 		fadetext(label, islit and "text" or "textdim")
-	end)
+	end
+	picker.popup = createpopup(self.window, row, height, update)
+
+	menu, menuchoice = createmenu(self.window, row, { "copy color", "paste color" }, update)
+	function menuchoice.callback(item)
+		if item == "copy color" then
+			copiedcolor = { color = picker.color, alpha = picker.alpha }
+			if setclipboard then
+				setclipboard("#" .. picker.color:ToHex())
+			end
+		elseif item == "paste color" and copiedcolor then
+			picker:set(copiedcolor.color, hasalpha and copiedcolor.alpha or 1)
+		end
+		menuchoice:set(nil) -- so the same one can be picked again
+	end
 
 	picker.square = createpickerarea(
 		picker,
@@ -2619,7 +2928,8 @@ function library:window(options)
 	-- pressing anywhere else closes the open popup, its button handles its own presses
 	connect(userinputservice.InputBegan, function(input)
 		local popup = window.popup
-		if popup and ispressed(input) and not isinpopup(window, input.Position) then
+		local isclick = ispressed(input) or input.UserInputType == Enum.UserInputType.MouseButton2
+		if popup and isclick and not isinpopup(window, input.Position) then
 			if not isinside(popup.button, input.Position) then
 				closepopup(window)
 			end
@@ -2634,7 +2944,8 @@ function library:window(options)
 		setupmouse()
 
 		connect(userinputservice.InputBegan, function(input)
-			if input.KeyCode == library.togglekey and not userinputservice:GetFocusedTextBox() then
+			local isbusy = listening or userinputservice:GetFocusedTextBox()
+			if input.KeyCode == library.togglekey and not isbusy then
 				library:toggle()
 			end
 		end)
@@ -2654,6 +2965,7 @@ function library:toggle(open)
 	end
 
 	library.open = open
+	stoplistening()
 
 	for _, window in library.windows do
 		closepopup(window)
@@ -3020,6 +3332,7 @@ function library:unload()
 	table.clear(library.windows)
 	table.clear(library.shines)
 	table.clear(library.options)
+	table.clear(hotkeys)
 	table.clear(painted)
 	table.clear(themehooks)
 
