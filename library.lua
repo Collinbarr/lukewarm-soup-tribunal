@@ -599,6 +599,15 @@ local function openpopup(popup)
 	layoutpopup(popup)
 end
 
+-- makes a frame slightly darker towards the bottom
+local function addshade(frame)
+	create("UIGradient", {
+		Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(0.75, 0.75, 0.75)),
+		Rotation = 90,
+		Parent = frame,
+	})
+end
+
 local toggleclass = {}
 toggleclass.__index = toggleclass
 
@@ -741,7 +750,7 @@ function sectionclass:toggle(options)
 		Parent = row,
 	})
 	local boxborder = createlayer(box, "border", 1)
-	createlayer(boxborder, "surface", 1)
+	addshade(createlayer(boxborder, "surface", 1))
 	local fill = create("Frame", {
 		Name = "fill",
 		AnchorPoint = Vector2.new(0, 1),
@@ -751,6 +760,7 @@ function sectionclass:toggle(options)
 		Size = UDim2.fromOffset(boxsize - 2, 0),
 		Parent = box,
 	})
+	addshade(fill)
 
 	local label = createlabel(row, options.name, "textdim")
 	label.Position = UDim2.fromOffset(boxsize + 6, -1)
@@ -813,11 +823,8 @@ function sectionclass:slider(options)
 		Size = UDim2.fromScale(0, 1),
 		Parent = track,
 	})
-	create("UIGradient", {
-		Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(0.75, 0.75, 0.75)),
-		Rotation = 90,
-		Parent = fill,
-	})
+	addshade(track)
+	addshade(fill)
 
 	local valuelabel = createlabel(track, "", "text")
 	valuelabel.Name = "value"
