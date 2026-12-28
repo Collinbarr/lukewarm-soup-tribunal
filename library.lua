@@ -62,6 +62,9 @@ local contentpadding = 8
 local rowheight = 18
 local boxsize = 11
 local barheight = 16
+local stepgap = 3 -- space between a slider's bar and its - and + buttons
+local holddelay = 0.4 -- how long to hold - or + before it repeats
+local repeatdelay = 0.05
 local sliderheight = rowheight + barheight + 4 -- the name, the bar and a gap under it
 local valuetextsize = 12
 local cogsize = 12 -- the same size as the image, scaling it would blur it
@@ -704,6 +707,82 @@ end)
 
 connect(userinputservice.WindowFocusReleased, stopslider)
 
+local heldstep
+
+local function stopstep()
+	heldstep = nil
+end
+
+connect(userinputservice.InputEnded, function(input)
+	if ispressed(input) then
+		stopstep()
+	end
+end)
+
+connect(userinputservice.WindowFocusReleased, stopstep)
+
+-- changes a slider by one step, and keeps going while the button is held
+local function stepslider(slider, button, direction)
+	local hold = {}
+	heldstep = hold
+	slider:set(slider.value + slider.step * direction)
+
+	task.wait(holddelay)
+	while heldstep == hold and library.open and button:IsDescendantOf(game) do
+		slider:set(slider.value + slider.step * direction)
+		task.wait(repeatdelay)
+	end
+end
+
+-- adds the - or + button at one end of a slider's bar, direction is -1 or 1
+local function createstepbutton(window, slider, row, direction)
+	local side = direction == 1 and 1 or 0
+	local button = create("Frame", {
+		Name = direction == 1 and "plus" or "minus",
+		Active = true,
+		AnchorPoint = Vector2.new(side, 0),
+		BackgroundColor3 = library.theme.outline,
+		BorderSizePixel = 0,
+		Position = UDim2.new(side, 0, 0, rowheight),
+		Size = UDim2.fromOffset(barheight, barheight),
+		Parent = row,
+	})
+	local border = createlayer(button, "border", 1)
+	createlayer(border, "surface", 1)
+
+	-- drawn with frames, so the lines are always sharp and centered
+	local lines = {}
+	local function addline(width, height)
+		lines[#lines + 1] = create("Frame", {
+			Name = "line",
+			BackgroundColor3 = library.theme.textdim,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset((barheight - width) / 2, (barheight - height) / 2),
+			Size = UDim2.fromOffset(width, height),
+			ZIndex = 2,
+			Parent = button,
+		})
+	end
+
+	addline(8, 2)
+	if direction == 1 then
+		addline(2, 8)
+	end
+
+	makepressable(window, button, function(ishovered)
+		animate(border, hovertween, {
+			BackgroundColor3 = library.theme[ishovered and "accent" or "border"],
+		})
+		for _, line in lines do
+			animate(line, hovertween, {
+				BackgroundColor3 = library.theme[ishovered and "text" or "textdim"],
+			})
+		end
+	end, function()
+		stepslider(slider, button, direction)
+	end)
+end
+
 local sectionclass = {}
 sectionclass.__index = sectionclass
 
@@ -781,7 +860,7 @@ function sectionclass:toggle(options)
 	return toggle
 end
 
--- adds a thick bar with its value in the middle
+-- adds a thick bar with its value in the middle and - and + buttons at the ends
 -- options are name, min, max, default, step, suffix and callback
 function sectionclass:slider(options)
 	local min, max = options.min or 0, options.max or 100
@@ -800,8 +879,8 @@ function sectionclass:slider(options)
 		Active = true,
 		BackgroundColor3 = library.theme.outline,
 		BorderSizePixel = 0,
-		Position = UDim2.fromOffset(0, rowheight),
-		Size = UDim2.new(1, 0, 0, barheight),
+		Position = UDim2.fromOffset(barheight + stepgap, rowheight),
+		Size = UDim2.new(1, -(barheight + stepgap) * 2, 0, barheight),
 		Parent = row,
 	})
 	local barborder = createlayer(bar, "border", 1)
@@ -846,6 +925,9 @@ function sectionclass:slider(options)
 		draggedslider, sliderinput = slider, input
 		updatesliderhover(slider)
 	end)
+
+	createstepbutton(self.window, slider, row, -1)
+	createstepbutton(self.window, slider, row, 1)
 
 	slider:set(options.default or min)
 	slider.callback = options.callback -- added last so the default doesn't call it
