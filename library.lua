@@ -1826,9 +1826,8 @@ local function createtyping(parent, box, placeholder)
 		Name = "typing",
 		BackgroundTransparency = 1,
 		ClipsDescendants = true,
-		-- 2px more than in a dropdown, which has a border
-		Position = UDim2.fromOffset(fieldpadding + 2, 0),
-		Size = UDim2.new(1, -fieldpadding * 2 - 4, 1, -1),
+		Position = UDim2.fromOffset(fieldpadding, 0),
+		Size = UDim2.new(1, -fieldpadding * 2, 1, 0),
 		Parent = parent,
 	})
 	-- the real text box only takes the input, it's below the visible part
@@ -2021,9 +2020,8 @@ end
 -- a box to type in, options are name, default, placeholder and callback
 -- the callback runs when typing ends, with enter or by clicking somewhere else
 function sectionclass:textfield(options)
-	local frame, label = createfieldframe(self, options.name, fieldheight)
-	paint(frame, "BackgroundColor3", "control")
-	addshade(frame)
+	local frame, surface, light = createfield(self, options.name, fieldheight)
+	addshade(surface)
 
 	local box = create("TextBox", {
 		Name = "text",
@@ -2035,26 +2033,7 @@ function sectionclass:textfield(options)
 		TextSize = textsize,
 		TextTransparency = 1,
 	})
-	local focuscaret = createtyping(frame, box, options.placeholder or "")
-
-	local underline = create("Frame", {
-		Name = "underline",
-		BackgroundColor3 = "border",
-		BorderSizePixel = 0,
-		Position = UDim2.new(0, 0, 1, -1),
-		Size = UDim2.new(1, 0, 0, 1),
-		Parent = frame,
-	})
-	-- grows from the middle while typing
-	local accent = create("Frame", {
-		Name = "accent",
-		AnchorPoint = Vector2.new(0.5, 0),
-		BackgroundColor3 = "accent",
-		BorderSizePixel = 0,
-		Position = UDim2.fromScale(0.5, 0),
-		Size = UDim2.fromScale(0, 1),
-		Parent = underline,
-	})
+	local focuscaret = createtyping(surface, box, options.placeholder or "")
 
 	-- covers the text box, which would change the cursor
 	local cover = create("Frame", {
@@ -2070,9 +2049,7 @@ function sectionclass:textfield(options)
 	local ishovered, isfocused = false, false
 
 	local function update()
-		fadetext(label, (ishovered or isfocused) and "text" or "textdim")
-		paint(underline, "BackgroundColor3", ishovered and "textdim" or "border", hovertween)
-		animate(accent, slidetween, { Size = UDim2.fromScale(isfocused and 1 or 0, 1) })
+		light(ishovered or isfocused)
 	end
 
 	makepressable(self.window, cover, function(hovered)
