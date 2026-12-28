@@ -28,8 +28,10 @@ local library = {
 		border = Color3.fromRGB(53, 54, 57),
 		surface = Color3.fromRGB(33, 34, 36),
 		sidebar = Color3.fromRGB(26, 26, 28),
+		well = Color3.fromRGB(17, 17, 19), -- the sunken area behind the main tabs
 		section = Color3.fromRGB(26, 26, 28),
 		accent = Color3.fromRGB(142, 148, 235), -- periwinkle
+		glow = Color3.fromRGB(178, 184, 255),
 		shine = Color3.fromRGB(255, 255, 255),
 		text = Color3.fromRGB(220, 221, 224),
 		textdim = Color3.fromRGB(140, 142, 147),
@@ -46,16 +48,18 @@ local textsize = 14
 local accentheight = 2
 local headerheight = 24
 local edge = 8 -- space between the window border and the panel
-local sidebarwidth = 108
-local tabheight = 30
+local sidebarwidth = 120
+local wellpadding = 4 -- space between the sunken area's edge and the tabs in it
+local tabheight = 32
+local tabgap = 2
 local subtabbarheight = 24
 local contentpadding = 8
 local rowheight = 18
 local boxsize = 11
 local sectionpadding = 8
 local sectiontop = 10 -- space above the first row, leaves room for the section title
-local shinewidth = 150
-local shineglow = 9 -- how far the glow reaches above and below the accent bar
+local shinewidth = 180
+local shineglow = 12 -- how far the glow reaches above and below the accent bar
 local shinetween = TweenInfo.new(4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, false, 1)
 local opentween = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local pagetween = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
@@ -481,8 +485,8 @@ local function updatetab(tab)
 	local isselected = tab.owner.selected == tab
 
 	tab.page.Visible = isselected
-	if tab.tabbar then
-		tab.tabbar.Visible = isselected
+	if tab.subtabbar then
+		tab.subtabbar.Visible = isselected
 	end
 
 	fadetext(tab.label, isselected and "accent" or tab.hovered and "text" or "textdim")
@@ -506,31 +510,23 @@ local function moveindicator(owner, shouldsnap)
 	end
 end
 
--- main tabs stack down their box, subtabs split theirs evenly
--- both leave 1px between tabs, where the border color behind them shows as a line
+-- main tabs stack down the sidebar, subtabs split their bar evenly with a 1px line between them
 local function layouttabs(owner)
 	local count = #owner.tabs
 	local width = owner.tabholder.AbsoluteSize.X - (count - 1)
 
 	for index, tab in owner.tabs do
-		local button = tab.button
-
-		if owner == tab.window then
-			button.Position = UDim2.fromOffset(0, (index - 1) * (tabheight + 1))
-			button.Size = UDim2.new(1, 0, 0, tabheight)
+		if tab.separator then
+			local left = math.floor(width * (index - 1) / count) + index - 1
+			local right = math.floor(width * index / count) + index - 1
+			tab.separator.Position = UDim2.fromOffset(left - 1, 0)
+			tab.separator.Visible = index > 1
+			tab.button.Position = UDim2.fromOffset(left, 0)
+			tab.button.Size = UDim2.new(0, right - left, 1, 0)
 		else
-			local left = math.floor(width * (index - 1) / count)
-			local right = math.floor(width * index / count)
-			button.Position = UDim2.fromOffset(left + index - 1, 0)
-			button.Size = UDim2.new(0, right - left, 1, 0)
+			tab.button.Position = UDim2.fromOffset(0, (index - 1) * (tabheight + tabgap))
+			tab.button.Size = UDim2.new(1, 0, 0, tabheight)
 		end
-
-		tab.base.Position = button.Position
-		tab.base.Size = button.Size
-	end
-
-	if owner == owner.tabs[1].window then
-		owner.tabbar.Size = UDim2.fromOffset(sidebarwidth - contentpadding * 2, count * (tabheight + 1) + 3)
 	end
 
 	moveindicator(owner, true)
@@ -555,28 +551,9 @@ local function revealpage(tab)
 	animate(tab.page, pagetween, { Position = UDim2.fromOffset(0, tab.pagetop) })
 end
 
--- the bordered box behind a set of tabs, with the highlight that slides to the selected one
-local function createtabbar(owner, parent)
-	owner.tabbar = create("Frame", {
-		Name = "tabbar",
-		BackgroundColor3 = library.theme.outline,
-		BorderSizePixel = 0,
-		Parent = parent,
-	})
-	owner.tabholder = createlayer(createlayer(owner.tabbar, "border", 1), "border", 1)
-
-	-- tabs fade from light to dark, the selected one is flipped
-	owner.indicator = create("Frame", {
-		Name = "indicator",
-		BorderSizePixel = 0,
-		ZIndex = 2,
-		Parent = owner.tabholder,
-	})
-	setcolors(owner.indicator, library.theme.tablight, library.theme.tabdark, 270)
-end
-
 -- owner is the window for main tabs and the parent tab for subtabs
 local function createtab(owner, name, window, pageparent)
+	local issubtab = owner ~= window
 	local button = create("Frame", {
 		Name = name,
 		Active = true,
@@ -603,12 +580,15 @@ local function createtab(owner, name, window, pageparent)
 		}),
 	}, tabclass)
 
-	tab.base = create("Frame", {
-		Name = "base",
-		BorderSizePixel = 0,
-		Parent = owner.tabholder,
-	})
-	setcolors(tab.base, library.theme.tablight, library.theme.tabdark, 90)
+	if issubtab then
+		tab.separator = create("Frame", {
+			Name = "separator",
+			BackgroundColor3 = library.theme.border,
+			BorderSizePixel = 0,
+			Size = UDim2.new(0, 1, 1, 0),
+			Parent = owner.tabholder,
+		})
+	end
 
 	tab.label = createlabel(button, name, "textdim")
 	tab.label.TextXAlignment = Enum.TextXAlignment.Center
@@ -649,10 +629,32 @@ function tabclass:subtab(name)
 		error("a subtab can't have its own subtabs", 2)
 	end
 
-	if not self.tabbar then
-		createtabbar(self, self.window.content)
-		self.tabbar.Size = UDim2.new(1, 0, 0, subtabbarheight)
-		self.tabbar.Visible = self.window.selected == self
+	if not self.subtabbar then
+		self.subtabbar = create("Frame", {
+			Name = "subtabbar",
+			BackgroundColor3 = library.theme.outline,
+			BorderSizePixel = 0,
+			Size = UDim2.new(1, 0, 0, subtabbarheight),
+			Visible = self.window.selected == self,
+			Parent = self.window.content,
+		})
+		self.tabholder = create("Frame", {
+			Name = "tabs",
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(1, 1),
+			Size = UDim2.new(1, -2, 1, -2),
+			Parent = createlayer(self.subtabbar, "border", 1),
+		})
+		setcolors(self.tabholder, library.theme.tablight, library.theme.tabdark, 90)
+
+		-- the selected subtab has the same gradient flipped
+		self.indicator = create("Frame", {
+			Name = "indicator",
+			BorderSizePixel = 0,
+			ZIndex = 2,
+			Parent = self.tabholder,
+		})
+		setcolors(self.indicator, library.theme.tablight, library.theme.tabdark, 270)
 
 		-- make room for the bar above the page
 		local top = subtabbarheight + contentpadding
@@ -754,37 +756,39 @@ local function createshine(parent)
 		Parent = clip,
 	})
 
-	local falloff = {}
-	for step = 0, 10 do
-		local distance = (step - 5) / 5
-		local brightness = (math.cos(distance * math.pi) + 1) / 2
-		falloff[#falloff + 1] = NumberSequenceKeypoint.new(step / 10, 1 - brightness ^ 2)
+	-- a bell curve, so the light is strongest in the middle and has no visible ends
+	local keypoints = {}
+	for step = 0, 16 do
+		local distance = (step - 8) / 8
+		local brightness = math.exp(-5 * distance ^ 2) * (1 - distance ^ 2)
+		keypoints[#keypoints + 1] = NumberSequenceKeypoint.new(step / 16, 1 - brightness)
 	end
-	falloff = NumberSequence.new(falloff)
+	local falloff = NumberSequence.new(keypoints)
 
-	local function addrow(name, color, y, height, width, brightness)
-		local row = create("Frame", {
-			Name = name,
+	local function addlight(color, y, width, height, brightness)
+		local light = create("Frame", {
+			Name = color,
 			BackgroundColor3 = library.theme[color],
 			BackgroundTransparency = 1 - brightness,
 			BorderSizePixel = 0,
-			Position = UDim2.fromOffset(math.floor((shinewidth - width) / 2), y),
+			Position = UDim2.fromOffset((shinewidth - width) / 2, y),
 			Size = UDim2.fromOffset(width, height),
 			Parent = glint,
 		})
-		create("UIGradient", { Transparency = falloff, Parent = row })
+		create("UIGradient", { Transparency = falloff, Parent = light })
 	end
 
 	for distance = 1, shineglow do
 		local strength = 1 - distance / (shineglow + 1)
-		local width = math.floor(shinewidth * (0.5 + strength / 2))
-		local brightness = 0.7 * strength ^ 2
-		addrow("glow", "accent", shineglow - distance, 1, width, brightness)
-		addrow("glow", "accent", shineglow + accentheight - 1 + distance, 1, width, brightness)
+		local width = math.floor(shinewidth * (0.4 + strength * 0.4) / 2) * 2
+		local brightness = 0.6 * strength ^ 2
+		addlight("glow", shineglow - distance, width, 1, brightness)
+		addlight("glow", shineglow + accentheight - 1 + distance, width, 1, brightness)
 	end
-	addrow("core", "shine", shineglow, accentheight, shinewidth, 1)
+	addlight("glow", shineglow, shinewidth, accentheight, 1)
+	addlight("shine", shineglow, shinewidth * 0.6, accentheight, 1)
 
-	tweenservice:Create(glint, shinetween, { Position = UDim2.fromScale(1, 0) }):Play()
+	animate(glint, shinetween, { Position = UDim2.fromScale(1, 0) })
 end
 
 local windowclass = {}
@@ -891,6 +895,36 @@ function library:window(options)
 	local panel = createlayer(surface, "border", edge, accentheight + headerheight, edge, edge)
 	local background = createlayer(createlayer(panel, "outline", 1), "sidebar", 1)
 
+	-- a light edge around a dark one, with a shadow under the top, makes the tab area look sunken
+	local welledge = create("Frame", {
+		Name = "tabarea",
+		BackgroundColor3 = theme.border,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(contentpadding, contentpadding),
+		Size = UDim2.new(0, sidebarwidth - contentpadding * 2, 1, -contentpadding * 2),
+		Parent = background,
+	})
+	local well = createlayer(createlayer(welledge, "outline", 1), "well", 1)
+	local shadow = create("Frame", {
+		Name = "shadow",
+		BackgroundColor3 = theme.outline,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, 10),
+		Parent = well,
+	})
+	create("UIGradient", {
+		Rotation = 90,
+		Transparency = NumberSequence.new(0.2, 1),
+		Parent = shadow,
+	})
+
+	local tabholder = createlayer(well, "well", wellpadding)
+	tabholder.Name = "tabs"
+	tabholder.BackgroundTransparency = 1
+
+	local indicator = createlayer(tabholder, "outline", 0)
+	setcolors(createlayer(createlayer(indicator, "border", 1), "tabdark", 1), theme.tablight, theme.tabdark, 270)
+
 	local contentborder = createlayer(background, "border", sidebarwidth + 1, 0, 0, 0)
 	local contentarea = createlayer(contentborder, "surface", 1, 0, 0, 0)
 	local content = create("Frame", {
@@ -913,14 +947,13 @@ function library:window(options)
 		title = title,
 		tabs = {},
 		pressables = {},
+		tabholder = tabholder,
+		indicator = indicator,
 		content = content,
 		cover = cover,
 		unlockbutton = unlockbutton,
 	}, windowclass)
 	library.windows[#library.windows + 1] = window
-
-	createtabbar(window, background)
-	window.tabbar.Position = UDim2.fromOffset(contentpadding, contentpadding)
 
 	makedraggable(window)
 
