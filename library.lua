@@ -24,15 +24,16 @@ local library = {
 	open = true,
 	togglekey = Enum.KeyCode.RightControl,
 	theme = {
-		outline = Color3.fromRGB(13, 13, 17),
-		border = Color3.fromRGB(37, 36, 41),
-		surface = Color3.fromRGB(30, 30, 34),
-		background = Color3.fromRGB(15, 14, 19),
+		outline = Color3.fromRGB(8, 9, 13),
+		border = Color3.fromRGB(43, 45, 59),
+		surface = Color3.fromRGB(24, 25, 33),
+		background = Color3.fromRGB(18, 19, 26),
+		well = Color3.fromRGB(13, 14, 19),
 		accent = Color3.fromRGB(142, 148, 235), -- periwinkle
-		text = Color3.fromRGB(224, 224, 224),
-		textdim = Color3.fromRGB(135, 135, 138),
-		tablight = Color3.fromRGB(29, 28, 33),
-		tabdark = Color3.fromRGB(19, 18, 21),
+		text = Color3.fromRGB(226, 228, 240),
+		textdim = Color3.fromRGB(122, 125, 145),
+		tablight = Color3.fromRGB(38, 40, 54),
+		tabdark = Color3.fromRGB(24, 25, 33),
 	},
 }
 
@@ -41,10 +42,14 @@ local titlesize = 14
 local titleheight = 21 -- space between the window border and the inner panel
 local edge = 6 -- space between the window border and the inner panel on the other sides
 local accentheight = 2
-local contentpadding = 12
-local tabbarheight = 44
-local tabtextsize = 16
+local areagap = 8 -- space around the content and tab areas
+local contentpadding = 8 -- space inside the content area
+local tabpadding = 4 -- space inside the tab area and between tabs
+local tabheight = 24
+local tabbarheight = tabheight + (tabpadding + 2) * 2
+local tabtextsize = 14
 local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local shimmertween = TweenInfo.new(2.4, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1)
 
 local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
 
@@ -243,16 +248,16 @@ end
 local windowclass = {}
 windowclass.__index = windowclass
 
--- splits the bar evenly in whole pixels, with a 1px line showing between tabs
+-- splits the bar evenly in whole pixels
 local function layouttabs(window)
 	local count = #window.tabs
-	local width = window.tabholder.AbsoluteSize.X - (count - 1)
+	local width = window.tabholder.AbsoluteSize.X - (count - 1) * tabpadding
 
 	for index, tab in window.tabs do
 		local left = math.floor(width * (index - 1) / count)
 		local right = math.floor(width * index / count)
 
-		tab.button.Position = UDim2.fromOffset(left + index - 1, 0)
+		tab.button.Position = UDim2.fromOffset(left + (index - 1) * tabpadding, 0)
 		tab.button.Size = UDim2.new(0, right - left, 1, 0)
 	end
 end
@@ -262,7 +267,8 @@ local function updatetab(tab)
 	local color = (isselected or tab.hovered) and library.theme.text or library.theme.textdim
 
 	tab.page.Visible = isselected
-	tab.gradient.Rotation = isselected and 270 or 90
+	tab.line.Visible = isselected
+	tab.fill.BackgroundColor3 = isselected and library.theme.tablight or library.theme.tabdark
 	tweenservice:Create(tab.label, hovertween, { TextColor3 = color }):Play()
 end
 
@@ -272,20 +278,26 @@ function windowclass:tab(name)
 	local button = create("Frame", {
 		Name = name,
 		Active = true,
-		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundColor3 = library.theme.border,
 		BorderSizePixel = 0,
 		Parent = self.tabholder,
 	})
+	local fill = createlayer(button, "tabdark", 1)
 
 	local tab = {
 		window = self,
 		name = name,
 		button = button,
+		fill = fill,
 		hovered = false,
-		gradient = create("UIGradient", {
-			Color = ColorSequence.new(library.theme.tablight, library.theme.tabdark),
-			Rotation = 90,
-			Parent = button,
+		line = create("Frame", {
+			Name = "line",
+			BackgroundColor3 = library.theme.accent,
+			BorderSizePixel = 0,
+			Position = UDim2.new(0, 0, 1, -1),
+			Size = UDim2.new(1, 0, 0, 1),
+			Visible = false,
+			Parent = fill,
 		}),
 		label = create("TextLabel", {
 			Name = "label",
@@ -298,7 +310,7 @@ function windowclass:tab(name)
 			TextStrokeColor3 = library.theme.outline,
 			TextStrokeTransparency = 0.5,
 			TextTruncate = Enum.TextTruncate.AtEnd,
-			Parent = button,
+			Parent = fill,
 		}),
 		page = create("Frame", {
 			Name = name,
@@ -337,11 +349,10 @@ function windowclass:tab(name)
 	end)
 
 	if #self.tabs == 1 then
-		-- make room for the bar above the content
-		local top = contentpadding * 2 + accentheight + tabbarheight
+		-- make room for the bar below the content
+		local top = areagap + accentheight
 		self.tabbar.Visible = true
-		self.contentoutline.Position = UDim2.fromOffset(contentpadding, top)
-		self.contentoutline.Size = UDim2.new(1, -contentpadding * 2, 1, -top - contentpadding)
+		self.contentarea.Size = UDim2.new(1, -areagap * 2, 1, -top - areagap * 2 - tabbarheight)
 		tab:select()
 	end
 
@@ -383,19 +394,30 @@ function library:window(options)
 
 	local title = create("TextLabel", {
 		Name = "title",
+		AutomaticSize = Enum.AutomaticSize.X,
 		BackgroundTransparency = 1,
 		FontFace = boldfont,
 		Position = UDim2.fromOffset(edge + 2, 0),
-		Size = UDim2.new(1, -(edge + 2) * 2, 0, titleheight),
-		Text = options.title or "window",
-		TextColor3 = library.theme.text,
+		Size = UDim2.fromOffset(0, titleheight),
+		Text = options.title or "spectral",
+		TextColor3 = Color3.new(1, 1, 1),
 		TextSize = titlesize,
 		TextStrokeColor3 = library.theme.outline,
 		TextStrokeTransparency = 0.5,
-		TextTruncate = Enum.TextTruncate.AtEnd,
-		TextXAlignment = Enum.TextXAlignment.Left,
 		Parent = surface,
 	})
+
+	-- sweeps the accent color across the title, both ends of the loop are plain text color
+	local shimmer = create("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, library.theme.text),
+			ColorSequenceKeypoint.new(0.5, library.theme.accent),
+			ColorSequenceKeypoint.new(1, library.theme.text),
+		}),
+		Offset = Vector2.new(-1, 0),
+		Parent = title,
+	})
+	tweenservice:Create(shimmer, shimmertween, { Offset = Vector2.new(1, 0) }):Play()
 
 	local panelborder = createlayer(surface, "border", edge, titleheight, edge, edge)
 	local background = createlayer(createlayer(panelborder, "outline", 1), "background", 1)
@@ -408,33 +430,34 @@ function library:window(options)
 		Parent = background,
 	})
 
-	local contentoutline = createlayer(
-		background,
-		"outline",
-		contentpadding,
-		contentpadding + accentheight,
-		contentpadding,
-		contentpadding
-	)
-	local content = createlayer(createlayer(contentoutline, "border", 1), "surface", 1)
-	content.Name = "content"
+	-- both areas look sunken: light border, dark outline, darkest fill, then padding inside
+	local contentarea = createlayer(background, "border", areagap, areagap + accentheight)
+	contentarea.Size = UDim2.new(1, -areagap * 2, 1, -areagap * 2 - accentheight)
+	local contentwell = createlayer(createlayer(contentarea, "outline", 1), "well", 1)
+	local content = create("Frame", {
+		Name = "content",
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(contentpadding, contentpadding),
+		Size = UDim2.new(1, -contentpadding * 2, 1, -contentpadding * 2),
+		Parent = contentwell,
+	})
 
 	local tabbar = create("Frame", {
 		Name = "tabbar",
-		BackgroundColor3 = library.theme.outline,
+		BackgroundColor3 = library.theme.border,
 		BorderSizePixel = 0,
-		Position = UDim2.fromOffset(contentpadding, contentpadding + accentheight),
-		Size = UDim2.new(1, -contentpadding * 2, 0, tabbarheight),
+		Position = UDim2.new(0, areagap, 1, -areagap - tabbarheight),
+		Size = UDim2.new(1, -areagap * 2, 0, tabbarheight),
 		Visible = false,
 		Parent = background,
 	})
-	local tabborder = createlayer(tabbar, "border", 1)
+	local tabwell = createlayer(createlayer(tabbar, "outline", 1), "well", 1)
 	local tabholder = create("Frame", {
 		Name = "tabs",
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(1, 1),
-		Size = UDim2.new(1, -2, 1, -2),
-		Parent = tabborder,
+		Position = UDim2.fromOffset(tabpadding, tabpadding),
+		Size = UDim2.new(1, -tabpadding * 2, 1, -tabpadding * 2),
+		Parent = tabwell,
 	})
 
 	local window = setmetatable({
@@ -442,7 +465,7 @@ function library:window(options)
 		tabs = {},
 		tabbar = tabbar,
 		tabholder = tabholder,
-		contentoutline = contentoutline,
+		contentarea = contentarea,
 		frame = frame,
 		title = title,
 		content = content,
