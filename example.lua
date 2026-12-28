@@ -8,11 +8,13 @@ local window = library:window({
 })
 
 local combat = window:tab("combat")
-local visuals = window:tab("visuals")
-local miscellaneous = window:tab("miscellaneous")
-local settings = window:tab("settings")
-
-visuals:select()
+local players = window:tab("players")
+local world = window:tab("world")
+local misc = window:tab("misc")
+local extra = window:tab("extra")
+local scripts = window:tab("scripts")
+local configs = window:tab("configs")
 
 -- put elements inside a tab's page, like combat.page
+-- the first tab is selected by default, use players:select() to switch
 -- library:unload() removes everything

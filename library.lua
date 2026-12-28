@@ -40,8 +40,9 @@ local library = {
 }
 
 local boldfont = Font.new("rbxasset://fonts/families/SourceSansPro.json", Enum.FontWeight.Bold)
-local titlesize = 14
-local titleheight = 21 -- space between the window border and the inner panel
+local titlefont = Font.new("rbxasset://fonts/families/Montserrat.json", Enum.FontWeight.Bold)
+local titlesize = 20
+local titleheight = 36 -- space between the window border and the inner panel
 local edge = 6 -- space between the window border and the inner panel on the other sides
 local accentheight = 2
 local areagap = 8 -- space around the content and tab areas
@@ -405,14 +406,14 @@ function library:window(options)
 		Name = "title",
 		AutomaticSize = Enum.AutomaticSize.X,
 		BackgroundTransparency = 1,
-		FontFace = boldfont,
+		FontFace = titlefont,
 		Position = UDim2.fromOffset(edge + 2, accentheight),
 		Size = UDim2.fromOffset(0, titleheight),
 		Text = options.title or "spectral",
 		TextColor3 = Color3.new(1, 1, 1),
 		TextSize = titlesize,
 		TextStrokeColor3 = library.theme.outline,
-		TextStrokeTransparency = 0.5,
+		TextStrokeTransparency = 0.8,
 		Parent = surface,
 	})
 
