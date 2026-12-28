@@ -85,12 +85,40 @@ local function iswindowopen()
 	return false
 end
 
+-- a visible modal button frees the mouse in games that lock it, such as first person ones
+local function setmouseunlocked(isunlocked)
+	for _, window in library.windows do
+		window.unlockbutton.Modal = isunlocked
+		window.unlockbutton.Visible = isunlocked
+	end
+
+	if isunlocked then
+		return
+	end
+
+	-- roblox only locks the mouse again when the behavior changes, so flip it and put it back
+	local behavior = userinputservice.MouseBehavior
+	if behavior == Enum.MouseBehavior.Default then
+		return
+	end
+
+	userinputservice.MouseBehavior = Enum.MouseBehavior.Default
+	task.spawn(function()
+		runservice.RenderStepped:Wait()
+
+		if userinputservice.MouseBehavior == Enum.MouseBehavior.Default then
+			userinputservice.MouseBehavior = behavior
+		end
+	end)
+end
+
 -- while any window is open, swaps in the triangle as the native mouse icon
 -- the engine draws it, so it never trails behind the mouse like a gui image does
 local function createcursor()
 	local forceshow = Enum.OverrideMouseIconBehavior.ForceShow
 	local isloaded = false
 	local isactive = false
+	local wasopen = false
 	local previousicon, previousbehavior
 
 	local function hide()
@@ -104,7 +132,13 @@ local function createcursor()
 	end
 
 	connect(runservice.RenderStepped, function()
-		if not isloaded or not iswindowopen() then
+		local isopen = iswindowopen()
+		if isopen ~= wasopen then
+			wasopen = isopen
+			setmouseunlocked(isopen)
+		end
+
+		if not isloaded or not isopen then
 			hide()
 			return
 		end
@@ -211,11 +245,10 @@ function library:window(options)
 		Parent = gui,
 	})
 
-	-- a visible modal button frees the mouse in games that lock it, such as first person ones
-	create("TextButton", {
+	local unlockbutton = create("TextButton", {
 		Name = "unlockmouse",
 		BackgroundTransparency = 1,
-		Modal = true,
+		Modal = library.open,
 		Size = UDim2.fromOffset(0, 0),
 		Text = "",
 		Parent = frame,
@@ -241,6 +274,7 @@ function library:window(options)
 		gui = gui,
 		frame = frame,
 		content = content,
+		unlockbutton = unlockbutton,
 	}
 	library.windows[#library.windows + 1] = window
 
@@ -280,6 +314,10 @@ function library:unload()
 	end
 
 	if library.hidecursor then
+		if iswindowopen() then
+			setmouseunlocked(false)
+		end
+
 		library.hidecursor()
 		library.hidecursor = nil
 	end
