@@ -3,6 +3,8 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/Collinbarr/lukewarm-s
 local library = getgenv().library
 
 local window = library:window({
+	title = "spectral",
+	accenttitle = "scripts", -- shown in the accent color
 	size = Vector2.new(500, 600),
 })
 
@@ -14,12 +16,22 @@ local scripts = window:tab("scripts")
 local configs = window:tab("configs")
 
 for _, tab in { combat, players, world } do
-	tab:subtab("general")
+	local general = tab:subtab("general")
 	tab:subtab("advanced")
 	tab:subtab("other")
+
+	local left = general:section("main", "left")
+	left:toggle({ name = "option one", default = true })
+	left:toggle({ name = "option two" })
+	left:toggle({
+		name = "option three",
+		callback = function(value)
+			print("option three is", value)
+		end,
+	})
+
+	local right = general:section("extra", "right")
+	right:toggle({ name = "option four" })
 end
 
--- put elements inside a tab's page, like misc.page
--- if a tab has subtabs, use the page of the subtab instead
--- the first tab is selected by default, use players:select() to switch
 -- library:unload() removes everything

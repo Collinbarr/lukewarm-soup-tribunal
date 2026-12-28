@@ -24,29 +24,80 @@ local library = {
 	open = true,
 	togglekey = Enum.KeyCode.RightControl,
 	theme = {
-		outline = Color3.fromRGB(10, 10, 11),
-		border = Color3.fromRGB(46, 47, 50),
-		surface = Color3.fromRGB(31, 32, 34),
-		background = Color3.fromRGB(23, 24, 25),
-		well = Color3.fromRGB(18, 18, 20),
+		outline = Color3.fromRGB(9, 9, 10),
+		border = Color3.fromRGB(53, 54, 57),
+		surface = Color3.fromRGB(33, 34, 36),
+		sidebar = Color3.fromRGB(26, 26, 28),
+		selected = Color3.fromRGB(36, 37, 39),
+		section = Color3.fromRGB(26, 26, 28),
 		accent = Color3.fromRGB(142, 148, 235), -- periwinkle
-		text = Color3.fromRGB(226, 227, 230),
-		textdim = Color3.fromRGB(132, 134, 139),
-		tablight = Color3.fromRGB(33, 34, 36),
-		tabdark = Color3.fromRGB(20, 21, 22),
+		accentlight = Color3.fromRGB(222, 225, 255),
+		text = Color3.fromRGB(220, 221, 224),
+		textdim = Color3.fromRGB(140, 142, 147),
+		tablight = Color3.fromRGB(42, 43, 46),
+		tabdark = Color3.fromRGB(26, 27, 29),
 	},
 }
 
-local boldfont = Font.new("rbxasset://fonts/families/SourceSansPro.json", Enum.FontWeight.Bold)
-local edge = 6 -- space between the window border and the inner panel
+local assetfolder = "SpectralScripts/assets"
+local asseturl = "https://raw.githubusercontent.com/Collinbarr/lukewarm-soup-tribunal/main/assets/"
+
+local textsize = 14
 local accentheight = 2
-local areagap = 8 -- space around the tab bar and the content area
-local contentpadding = 8 -- space inside the content area
-local tabbarheight = 44
-local tabtextsize = 16
-local subtabbarheight = 30
-local subtabtextsize = 14
+local headerheight = 24
+local edge = 8 -- space between the window border and the panel
+local sidebarwidth = 84
+local tabheight = 20
+local subtabbarheight = 24
+local contentpadding = 8
+local rowheight = 18
+local boxsize = 11
+local sectionpadding = 8
+local sectiontop = 10 -- space above the first row, leaves room for the section title
 local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+-- downloads a file from the repo the first time it's needed and returns its path on disk
+local function getasset(name)
+	local path = assetfolder .. "/" .. name
+
+	if not isfile(path) then
+		local data = game:HttpGet(asseturl .. name)
+		if #data < 1000 then
+			error("could not download " .. name)
+		end
+
+		for _, folder in { "SpectralScripts", assetfolder } do
+			if not isfolder(folder) then
+				makefolder(folder)
+			end
+		end
+		writefile(path, data)
+	end
+
+	return path
+end
+
+-- roblox loads custom fonts through a json file that points at the ttf
+-- the json is rewritten every run because getcustomasset ids can change between sessions
+local function loadfont(name)
+	local path = assetfolder .. "/" .. name .. ".json"
+	local face = {
+		name = "Regular",
+		weight = 400,
+		style = "normal",
+		assetId = getcustomasset(getasset(name .. ".ttf")),
+	}
+
+	writefile(path, httpservice:JSONEncode({ name = name, faces = { face } }))
+	return Font.new(getcustomasset(path))
+end
+
+local isfontloaded, font = pcall(loadfont, "robotocondensed")
+if not isfontloaded then
+	warn("using the built-in font: " .. tostring(font))
+	font = Font.new("rbxasset://fonts/families/RobotoCondensed.json")
+end
+library.font = font
 
 local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
 
@@ -182,18 +233,21 @@ local function isinside(instance, position)
 		and position.Y < corner.Y + size.Y
 end
 
-local function istabpressed(window, position)
-	for _, tab in window.tabs do
-		if isinside(tab.button, position) then
-			return true
+local function isshown(instance, root)
+	while instance and instance ~= root do
+		if not instance.Visible then
+			return false
 		end
+		instance = instance.Parent
 	end
 
-	if window.selected then
-		for _, subtab in window.selected.tabs do
-			if isinside(subtab.button, position) then
-				return true
-			end
+	return true
+end
+
+local function iscontrolpressed(window, position)
+	for _, control in window.pressables do
+		if isinside(control, position) and isshown(control, window.frame) then
+			return true
 		end
 	end
 
@@ -221,8 +275,8 @@ local function makedraggable(window)
 			return
 		end
 
-		-- pressing a tab should switch tabs, not drag the window
-		if istabpressed(window, input.Position) then
+		-- pressing a tab or toggle shouldn't drag the window
+		if iscontrolpressed(window, input.Position) then
 			return
 		end
 
@@ -263,93 +317,183 @@ end
 local windowclass = {}
 windowclass.__index = windowclass
 
-local tabclass = {}
-tabclass.__index = tabclass
+local function setcolors(instance, first, second, rotation)
+	instance.BackgroundColor3 = Color3.new(1, 1, 1) -- the gradient supplies the color
+	return create("UIGradient", {
+		Color = ColorSequence.new(first, second),
+		Rotation = rotation or 0,
+		Parent = instance,
+	})
+end
 
--- splits the bar evenly in whole pixels, with a 1px line showing between tabs
-local function layouttabs(owner)
-	local count = #owner.tabs
-	local width = owner.tabholder.AbsoluteSize.X - (count - 1)
+local function createlabel(parent, text, color)
+	local label = create("TextLabel", {
+		Name = "label",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		FontFace = library.font,
+		Size = UDim2.fromScale(1, 1),
+		Text = text,
+		TextColor3 = library.theme[color],
+		TextSize = textsize,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = parent,
+	})
+	create("UIStroke", {
+		Color = library.theme.outline,
+		Thickness = 1,
+		Transparency = 0.2,
+		Parent = label,
+	})
+	return label
+end
 
-	for index, tab in owner.tabs do
-		local left = math.floor(width * (index - 1) / count)
-		local right = math.floor(width * index / count)
+local function fadetext(label, color)
+	tweenservice:Create(label, hovertween, { TextColor3 = library.theme[color] }):Play()
+end
 
-		tab.button.Position = UDim2.fromOffset(left + index - 1, 0)
-		tab.button.Size = UDim2.new(0, right - left, 1, 0)
+-- makes a frame clickable, plain frames are used because buttons switch the cursor to a hand
+local function makepressable(window, frame, onhover, onpress)
+	window.pressables[#window.pressables + 1] = frame
+
+	connect(frame.InputBegan, function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement then
+			onhover(true)
+		elseif ispressed(input) then
+			onpress()
+		end
+	end)
+
+	connect(frame.InputEnded, function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement then
+			onhover(false)
+		end
+	end)
+end
+
+local toggleclass = {}
+toggleclass.__index = toggleclass
+
+function toggleclass:set(value)
+	self.value = value
+	self.fill.Visible = value
+	fadetext(self.label, (value or self.hovered) and "text" or "textdim")
+
+	if self.callback then
+		task.spawn(self.callback, value)
 	end
 end
 
+local sectionclass = {}
+sectionclass.__index = sectionclass
+
+-- adds an on/off box, options are name, default and callback
+function sectionclass:toggle(options)
+	local row = create("Frame", {
+		Name = options.name,
+		Active = true,
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(sectionpadding, sectiontop + self.rows * rowheight),
+		Size = UDim2.new(1, -sectionpadding * 2, 0, rowheight),
+		Parent = self.body,
+	})
+	self.rows = self.rows + 1
+	self.frame.Size = UDim2.new(1, 0, 0, sectiontop + self.rows * rowheight + sectionpadding)
+
+	local box = create("Frame", {
+		Name = "box",
+		BackgroundColor3 = library.theme.outline,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, (rowheight - boxsize) / 2),
+		Size = UDim2.fromOffset(boxsize, boxsize),
+		Parent = row,
+	})
+	createlayer(createlayer(box, "border", 1), "surface", 1)
+	local fill = createlayer(box, "accent", 1)
+
+	local label = createlabel(row, options.name, "textdim")
+	label.Position = UDim2.fromOffset(boxsize + 6, 0)
+	label.Size = UDim2.new(1, -boxsize - 6, 1, 0)
+
+	local toggle = setmetatable({
+		value = options.default == true,
+		hovered = false,
+		callback = options.callback,
+		row = row,
+		fill = fill,
+		label = label,
+	}, toggleclass)
+
+	makepressable(self.window, row, function(ishovered)
+		toggle.hovered = ishovered
+		fadetext(label, (toggle.value or ishovered) and "text" or "textdim")
+	end, function()
+		toggle:set(not toggle.value)
+	end)
+
+	fill.Visible = toggle.value
+	fadetext(label, toggle.value and "text" or "textdim")
+	return toggle
+end
+
+local tabclass = {}
+tabclass.__index = tabclass
+
 local function updatetab(tab)
 	local isselected = tab.owner.selected == tab
-	local isbright = isselected or tab.hovered
-	local color = isbright and library.theme.text or library.theme.textdim
-
-	-- tabs fade from light to dark, the selected one is flipped
-	tab.gradient.Rotation = isselected and 270 or 90
 
 	tab.page.Visible = isselected
 	if tab.subtabbar then
 		tab.subtabbar.Visible = isselected
 	end
 
-	tweenservice:Create(tab.label, hovertween, { TextColor3 = color }):Play()
+	if tab.gradient then
+		-- subtabs fade from light to dark, the selected one is flipped
+		tab.gradient.Rotation = isselected and 270 or 90
+	else
+		tab.button.BackgroundTransparency = isselected and 0 or 1
+		tab.line.Visible = isselected
+	end
+
+	fadetext(tab.label, isselected and "accent" or tab.hovered and "text" or "textdim")
 end
 
--- a bordered bar for tabs to sit in, returns the bar and the frame that holds the tabs
-local function createtabbar(parent, height)
-	local bar = create("Frame", {
-		Name = "tabbar",
-		BackgroundColor3 = library.theme.outline,
-		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, height),
-		Parent = parent,
-	})
-	local holder = create("Frame", {
-		Name = "tabs",
-		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(1, 1),
-		Size = UDim2.new(1, -2, 1, -2),
-		Parent = createlayer(bar, "border", 1),
-	})
+-- main tabs stack down the sidebar, subtabs split their bar evenly with a 1px line between them
+local function layouttabs(owner)
+	local count = #owner.tabs
+	local width = owner.tabholder.AbsoluteSize.X - (count - 1)
 
-	return bar, holder
+	for index, tab in owner.tabs do
+		if tab.gradient then
+			local left = math.floor(width * (index - 1) / count)
+			local right = math.floor(width * index / count)
+			tab.button.Position = UDim2.fromOffset(left + index - 1, 0)
+			tab.button.Size = UDim2.new(0, right - left, 1, 0)
+		else
+			tab.button.Position = UDim2.fromOffset(0, (index - 1) * tabheight)
+			tab.button.Size = UDim2.new(1, 0, 0, tabheight)
+		end
+	end
 end
 
 -- owner is the window for main tabs and the parent tab for subtabs
-local function createtab(owner, name, textsize, pageparent)
-	-- plain frames instead of buttons, because buttons switch the cursor to a hand
+local function createtab(owner, name, window, pageparent)
+	local issubtab = owner ~= window
 	local button = create("Frame", {
 		Name = name,
 		Active = true,
-		BackgroundColor3 = Color3.new(1, 1, 1), -- the gradient supplies the color
+		BackgroundColor3 = library.theme.selected,
 		BorderSizePixel = 0,
 		Parent = owner.tabholder,
 	})
 
 	local tab = setmetatable({
 		owner = owner,
+		window = window,
 		name = name,
 		tabs = {},
-		button = button,
 		hovered = false,
-		gradient = create("UIGradient", {
-			Color = ColorSequence.new(library.theme.tablight, library.theme.tabdark),
-			Rotation = 90,
-			Parent = button,
-		}),
-		label = create("TextLabel", {
-			Name = "label",
-			BackgroundTransparency = 1,
-			FontFace = boldfont,
-			Size = UDim2.fromScale(1, 1),
-			Text = name,
-			TextColor3 = library.theme.textdim,
-			TextSize = textsize,
-			TextStrokeColor3 = library.theme.outline,
-			TextStrokeTransparency = 0.5,
-			Parent = button,
-		}),
+		button = button,
 		page = create("Frame", {
 			Name = name,
 			BackgroundTransparency = 1,
@@ -358,26 +502,37 @@ local function createtab(owner, name, textsize, pageparent)
 			Parent = pageparent,
 		}),
 	}, tabclass)
+
+	if issubtab then
+		tab.gradient = setcolors(button, library.theme.tablight, library.theme.tabdark, 90)
+		tab.label = createlabel(button, name, "textdim")
+		tab.label.TextXAlignment = Enum.TextXAlignment.Center
+	else
+		tab.line = create("Frame", {
+			Name = "line",
+			BackgroundColor3 = library.theme.accent,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(2, 2),
+			Size = UDim2.new(0, 2, 1, -4),
+			Parent = button,
+		})
+		tab.label = createlabel(button, name, "textdim")
+		tab.label.Position = UDim2.fromOffset(9, 0)
+		tab.label.Size = UDim2.new(1, -9, 1, 0)
+	end
 	owner.tabs[#owner.tabs + 1] = tab
 
-	connect(button.InputBegan, function(input)
-		if input.UserInputType == Enum.UserInputType.MouseMovement then
-			tab.hovered = true
-			updatetab(tab)
-		elseif ispressed(input) then
-			tab:select()
-		end
-	end)
-
-	connect(button.InputEnded, function(input)
-		if input.UserInputType == Enum.UserInputType.MouseMovement then
-			tab.hovered = false
-			updatetab(tab)
-		end
+	makepressable(window, button, function(ishovered)
+		tab.hovered = ishovered
+		updatetab(tab)
+	end, function()
+		tab:select()
 	end)
 
 	if #owner.tabs == 1 then
 		tab:select()
+	else
+		updatetab(tab)
 	end
 
 	layouttabs(owner)
@@ -394,46 +549,118 @@ function tabclass:select()
 	updatetab(self)
 end
 
--- adds a subtab to this tab, put its elements inside the returned subtab.page
+-- adds a subtab to this tab
 function tabclass:subtab(name)
-	if not self.window then
+	if self.owner ~= self.window then
 		error("a subtab can't have its own subtabs", 2)
 	end
 
 	if not self.subtabbar then
-		self.subtabbar, self.tabholder = createtabbar(self.window.content, subtabbarheight)
-		self.subtabbar.Visible = self.window.selected == self
+		self.subtabbar = create("Frame", {
+			Name = "subtabbar",
+			BackgroundColor3 = library.theme.outline,
+			BorderSizePixel = 0,
+			Size = UDim2.new(1, 0, 0, subtabbarheight),
+			Visible = self.window.selected == self,
+			Parent = self.window.content,
+		})
+		self.tabholder = create("Frame", {
+			Name = "tabs",
+			BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(1, 1),
+			Size = UDim2.new(1, -2, 1, -2),
+			Parent = createlayer(self.subtabbar, "border", 1),
+		})
 
 		-- make room for the bar above the page
-		local top = subtabbarheight + areagap
+		local top = subtabbarheight + contentpadding
 		self.page.Position = UDim2.fromOffset(0, top)
 		self.page.Size = UDim2.new(1, 0, 1, -top)
 	end
 
-	return createtab(self, name, subtabtextsize, self.page)
+	return createtab(self, name, self.window, self.page)
+end
+
+-- adds a titled box to a tab or subtab, side is "left" or "right"
+function tabclass:section(name, side)
+	side = side or "left"
+
+	if not self.columns then
+		self.columns = {}
+		for index, columnside in { "left", "right" } do
+			local column = create("Frame", {
+				Name = columnside,
+				BackgroundTransparency = 1,
+				Position = UDim2.new((index - 1) / 2, (index - 1) * contentpadding / 2, 0, 6),
+				Size = UDim2.new(0.5, -contentpadding / 2, 1, -6),
+				Parent = self.page,
+			})
+			create("UIListLayout", {
+				Padding = UDim.new(0, contentpadding + 6),
+				SortOrder = Enum.SortOrder.LayoutOrder,
+				Parent = column,
+			})
+			self.columns[columnside] = column
+		end
+	end
+
+	if not self.columns[side] then
+		error('section side must be "left" or "right"', 2)
+	end
+
+	local frame = create("Frame", {
+		Name = name,
+		BackgroundColor3 = library.theme.outline,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, sectiontop + sectionpadding),
+		Parent = self.columns[side],
+	})
+	local body = createlayer(createlayer(frame, "border", 1), "section", 1)
+
+	local line = create("Frame", {
+		Name = "accent",
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(1, 1),
+		Size = UDim2.new(1, -2, 0, accentheight),
+		ZIndex = 2,
+		Parent = frame,
+	})
+	setcolors(line, library.theme.accentlight, library.theme.accent)
+
+	-- only as tall as the line, so it cuts a gap in it while the text overflows above and below
+	local title = createlabel(frame, name, "text")
+	title.AutomaticSize = Enum.AutomaticSize.X
+	title.BackgroundColor3 = library.theme.section
+	title.BackgroundTransparency = 0
+	title.Position = UDim2.fromOffset(6, 1)
+	title.Size = UDim2.fromOffset(0, accentheight)
+	title.ZIndex = 3
+	create("UIPadding", {
+		PaddingLeft = UDim.new(0, 3),
+		PaddingRight = UDim.new(0, 3),
+		Parent = title,
+	})
+
+	return setmetatable({
+		window = self.window,
+		frame = frame,
+		body = body,
+		rows = 0,
+	}, sectionclass)
 end
 
 local windowclass = {}
 windowclass.__index = windowclass
 
--- adds a tab to the bar, put its elements inside the returned tab.page
+-- adds a tab to the sidebar
 function windowclass:tab(name)
-	if #self.tabs == 0 then
-		-- make room for the bar above the content
-		local top = accentheight + areagap * 2 + tabbarheight
-		self.tabbar.Visible = true
-		self.contentarea.Position = UDim2.fromOffset(areagap, top)
-		self.contentarea.Size = UDim2.new(1, -areagap * 2, 1, -top - areagap)
-	end
-
-	local tab = createtab(self, name, tabtextsize, self.content)
-	tab.window = self
-	return tab
+	return createtab(self, name, self, self.content)
 end
 
 function library:window(options)
 	options = options or {}
 
+	local theme = library.theme
 	local size = options.size or Vector2.new(500, 600)
 	local viewport = workspace.CurrentCamera.ViewportSize
 
@@ -442,7 +669,7 @@ function library:window(options)
 	local frame = create("Frame", {
 		Name = "window",
 		Active = true, -- keeps clicks from reaching the game
-		BackgroundColor3 = library.theme.outline,
+		BackgroundColor3 = theme.outline,
 		BorderSizePixel = 0,
 		Position = UDim2.fromOffset(
 			math.max(math.floor((viewport.X - size.X) / 2), 0),
@@ -463,40 +690,56 @@ function library:window(options)
 
 	local surface = createlayer(createlayer(frame, "border", 1), "surface", 1)
 
-	local panelborder = createlayer(surface, "border", edge)
-	local background = createlayer(createlayer(panelborder, "outline", 1), "background", 1)
-
-	create("Frame", {
+	local accent = create("Frame", {
 		Name = "accent",
-		BackgroundColor3 = library.theme.accent,
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, accentheight),
+		Parent = surface,
+	})
+	setcolors(accent, theme.accentlight, theme.accent)
+
+	-- the second half of the title uses the accent color
+	local title = createlabel(surface, "", "text")
+	title.Name = "title"
+	title.Position = UDim2.fromOffset(edge, accentheight)
+	title.RichText = true
+	title.Size = UDim2.new(1, -edge * 2, 0, headerheight)
+	title.Text = string.format(
+		'%s<font color="#%s">%s</font>',
+		options.title or "spectral",
+		theme.accent:ToHex(),
+		options.accenttitle or "scripts"
+	)
+
+	local panel = createlayer(surface, "accent", edge, accentheight + headerheight, edge, edge)
+	setcolors(panel, theme.accentlight, theme.accent, 45)
+	local background = createlayer(createlayer(panel, "outline", accentheight), "sidebar", 1)
+
+	local tabholder = create("Frame", {
+		Name = "tabs",
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(0, 6),
+		Size = UDim2.new(0, sidebarwidth, 1, -6),
 		Parent = background,
 	})
 
-	-- the content area looks sunken: light border, dark outline, darkest fill, then padding inside
-	local contentarea = createlayer(background, "border", areagap, areagap + accentheight)
-	local contentwell = createlayer(createlayer(contentarea, "outline", 1), "well", 1)
+	local contentborder = createlayer(background, "border", sidebarwidth + 1, 0, 0, 0)
+	local contentarea = createlayer(contentborder, "surface", 1, 0, 0, 0)
 	local content = create("Frame", {
 		Name = "content",
 		BackgroundTransparency = 1,
 		Position = UDim2.fromOffset(contentpadding, contentpadding),
 		Size = UDim2.new(1, -contentpadding * 2, 1, -contentpadding * 2),
-		Parent = contentwell,
+		Parent = contentarea,
 	})
-
-	local tabbar, tabholder = createtabbar(background, tabbarheight)
-	tabbar.Position = UDim2.fromOffset(areagap, areagap + accentheight)
-	tabbar.Size = UDim2.new(1, -areagap * 2, 0, tabbarheight)
-	tabbar.Visible = false
 
 	local window = setmetatable({
 		gui = gui,
-		tabs = {},
-		tabbar = tabbar,
-		tabholder = tabholder,
-		contentarea = contentarea,
 		frame = frame,
+		title = title,
+		tabs = {},
+		pressables = {},
+		tabholder = tabholder,
 		content = content,
 		unlockbutton = unlockbutton,
 	}, windowclass)

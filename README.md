@@ -6,12 +6,20 @@ a small roblox ui library. it lives in `getgenv().library`.
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Collinbarr/lukewarm-soup-tribunal/main/library.lua"))()
 
 local window = getgenv().library:window()
+local section = window:tab("combat"):section("main", "left")
+
+section:toggle({ name = "option", default = true, callback = print })
 ```
 
-- `library:window({ size = Vector2.new(500, 600) })` makes a draggable window and returns `gui`, `frame` and `content`
-- `window:tab("combat")` adds a tab, its elements go inside `tab.page`. `tab:select()` switches to it
-- `tab:subtab("general")` adds a subtab under a tab, its elements go inside `subtab.page`
+- `library:window({ title = "spectral", accenttitle = "scripts", size = Vector2.new(500, 600) })` makes a draggable window
+- `window:tab("combat")` adds a tab to the sidebar, `tab:subtab("general")` adds a subtab under it
+- `tab:section("main", "left")` adds a titled box to a tab or subtab, on the left or right
+- `section:toggle({ name, default, callback })` adds an on/off box, `toggle:set(true)` changes it and `toggle.value` reads it
 - right control shows or hides the ui, change it with `library.togglekey`
 - `library:toggle()` does the same from a script
 - `library:unload()` removes everything
 - `library.theme` holds the colors, change them before making a window
+
+assets are saved to `SpectralScripts/assets` in your executor's workspace folder the first time the library runs.
+
+the font is roboto condensed by google, under the apache license in `assets/robotocondensed-license.txt`.
