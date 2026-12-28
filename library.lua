@@ -40,7 +40,6 @@ local library = {
 }
 
 local assetfolder = "SpectralScripts/assets"
-local asseturl = "https://raw.githubusercontent.com/Collinbarr/lukewarm-soup-tribunal/main/assets/"
 
 local textsize = 14
 local accentheight = 2
@@ -56,48 +55,38 @@ local sectionpadding = 8
 local sectiontop = 10 -- space above the first row, leaves room for the section title
 local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
--- downloads a file from the repo the first time it's needed and returns its path on disk
-local function getasset(name)
-	local path = assetfolder .. "/" .. name
+for _, folder in { "SpectralScripts", assetfolder } do
+	if not isfolder(folder) then
+		makefolder(folder)
+	end
+end
 
-	if not isfile(path) then
-		local data = game:HttpGet(asseturl .. name)
-		if #data < 1000 then
-			error("could not download " .. name)
-		end
-
-		for _, folder in { "SpectralScripts", assetfolder } do
-			if not isfolder(folder) then
-				makefolder(folder)
-			end
-		end
-		writefile(path, data)
+-- verdana can't be shared in the repo, so it loads from the assets folder
+-- copy verdana.ttf and verdanab.ttf there from C:/Windows/Fonts
+local function loadverdana()
+	local function getface(name, weight, file)
+		return {
+			name = name,
+			weight = weight,
+			style = "normal",
+			assetId = getcustomasset(assetfolder .. "/" .. file),
+		}
 	end
 
-	return path
+	-- roblox loads custom fonts through a json file that points at the ttf files
+	-- it's rewritten every run because getcustomasset ids can change between sessions
+	local path = assetfolder .. "/verdana.json"
+	local faces = { getface("Regular", 400, "verdana.ttf"), getface("Bold", 700, "verdanab.ttf") }
+	writefile(path, httpservice:JSONEncode({ name = "verdana", faces = faces }))
+	return getcustomasset(path)
 end
 
--- roblox loads custom fonts through a json file that points at the ttf
--- the json is rewritten every run because getcustomasset ids can change between sessions
-local function loadfont(name)
-	local path = assetfolder .. "/" .. name .. ".json"
-	local face = {
-		name = "Regular",
-		weight = 400,
-		style = "normal",
-		assetId = getcustomasset(getasset(name .. ".ttf")),
-	}
-
-	writefile(path, httpservice:JSONEncode({ name = name, faces = { face } }))
-	return Font.new(getcustomasset(path))
+local fontfamily = "rbxasset://fonts/families/Arimo.json"
+if isfile(assetfolder .. "/verdana.ttf") and isfile(assetfolder .. "/verdanab.ttf") then
+	fontfamily = loadverdana()
 end
-
-local isfontloaded, font = pcall(loadfont, "robotocondensed")
-if not isfontloaded then
-	warn("using the built-in font: " .. tostring(font))
-	font = Font.new("rbxasset://fonts/families/RobotoCondensed.json")
-end
-library.font = font
+library.font = Font.new(fontfamily, Enum.FontWeight.Regular)
+library.boldfont = Font.new(fontfamily, Enum.FontWeight.Bold)
 
 local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
 
@@ -630,6 +619,7 @@ function tabclass:section(name, side)
 	-- only as tall as the line, so it cuts a gap in it while the text overflows above and below
 	local title = createlabel(frame, name, "text")
 	title.AutomaticSize = Enum.AutomaticSize.X
+	title.FontFace = library.boldfont
 	title.BackgroundColor3 = library.theme.section
 	title.BackgroundTransparency = 0
 	title.Position = UDim2.fromOffset(6, 1)
@@ -661,7 +651,7 @@ function library:window(options)
 	options = options or {}
 
 	local theme = library.theme
-	local size = options.size or Vector2.new(500, 600)
+	local size = options.size or Vector2.new(500, 440)
 	local viewport = workspace.CurrentCamera.ViewportSize
 
 	local gui = creategui(windoworder)
@@ -701,6 +691,7 @@ function library:window(options)
 	-- the second half of the title uses the accent color
 	local title = createlabel(surface, "", "text")
 	title.Name = "title"
+	title.FontFace = library.boldfont
 	title.Position = UDim2.fromOffset(edge, accentheight)
 	title.RichText = true
 	title.Size = UDim2.new(1, -edge * 2, 0, headerheight)
@@ -711,9 +702,8 @@ function library:window(options)
 		options.accenttitle or "scripts"
 	)
 
-	local panel = createlayer(surface, "accent", edge, accentheight + headerheight, edge, edge)
-	setcolors(panel, theme.accentlight, theme.accent, 45)
-	local background = createlayer(createlayer(panel, "outline", accentheight), "sidebar", 1)
+	local panel = createlayer(surface, "border", edge, accentheight + headerheight, edge, edge)
+	local background = createlayer(createlayer(panel, "outline", 1), "sidebar", 1)
 
 	local tabholder = create("Frame", {
 		Name = "tabs",
