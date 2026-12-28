@@ -640,14 +640,29 @@ local function moveindicator(owner, shouldsnap)
 	end
 end
 
--- main tabs stack down the sidebar, subtabs share the width of their area evenly
+-- main tabs stack down from the top of the sidebar or up from the bottom
+-- subtabs share the width of their area evenly
 local function layouttabs(owner)
 	local count = #owner.tabs
 	local width = owner.tabholder.AbsoluteSize.X - (count - 1) * tabgap
+	local step = tabheight + tabgap
+	local topcount, bottomcount, bottomindex = 0, 0, 0
+
+	for _, tab in owner.tabs do
+		if tab.isbottom then
+			bottomcount = bottomcount + 1
+		end
+	end
 
 	for index, tab in owner.tabs do
 		if owner == tab.window then
-			tab.button.Position = UDim2.fromOffset(0, (index - 1) * (tabheight + tabgap))
+			if tab.isbottom then
+				tab.button.Position = UDim2.new(0, 0, 1, tabgap - (bottomcount - bottomindex) * step)
+				bottomindex = bottomindex + 1
+			else
+				tab.button.Position = UDim2.fromOffset(0, topcount * step)
+				topcount = topcount + 1
+			end
 			tab.button.Size = UDim2.new(1, 0, 0, tabheight)
 		else
 			local left = math.floor(width * (index - 1) / count)
@@ -684,7 +699,7 @@ local function revealpage(tab)
 end
 
 -- owner is the window for main tabs and the parent tab for subtabs
-local function createtab(owner, name, window, pageparent)
+local function createtab(owner, name, window, pageparent, isbottom)
 	local button = create("Frame", {
 		Name = name,
 		Active = true,
@@ -700,6 +715,7 @@ local function createtab(owner, name, window, pageparent)
 		name = name,
 		tabs = {},
 		hovered = false,
+		isbottom = isbottom,
 		button = button,
 		page = create("Frame", {
 			Name = name,
@@ -866,9 +882,14 @@ function windowclass:animateopen(isopen)
 	tween:Play()
 end
 
--- adds a tab to the sidebar
-function windowclass:tab(name)
-	return createtab(self, name, self, self.pageholder)
+-- adds a tab to the sidebar, side is "top" or "bottom"
+function windowclass:tab(name, side)
+	side = side or "top"
+	if side ~= "top" and side ~= "bottom" then
+		error('tab side must be "top" or "bottom"', 2)
+	end
+
+	return createtab(self, name, self, self.pageholder, side == "bottom")
 end
 
 function library:window(options)

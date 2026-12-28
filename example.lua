@@ -14,7 +14,7 @@ local players = window:tab("players")
 local world = window:tab("world")
 local misc = window:tab("misc")
 local scripts = window:tab("scripts")
-local configs = window:tab("configs")
+local configs = window:tab("configs", "bottom") -- pinned to the bottom of the sidebar
 
 for _, tab in { legit, rage, players, world } do
 	local general = tab:subtab("general")
