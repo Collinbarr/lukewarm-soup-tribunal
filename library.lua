@@ -998,29 +998,13 @@ local function createpickerarea(picker, name, x, y, width, height, move)
 		Size = UDim2.fromOffset(width, height),
 		Parent = picker.popup.content,
 	})
-	local border = createlayer(frame, "border", 1)
-	local area = createlayer(border, "surface", 1)
+	local area = createlayer(createlayer(frame, "border", 1), "surface", 1)
 
-	local ishovered, isdragged = false, false
-	local function updateborder()
-		animate(border, hovertween, {
-			BackgroundColor3 = library.theme[(ishovered or isdragged) and "accent" or "border"],
-		})
-	end
-
-	makepressable(picker.window, frame, function(hovered)
-		ishovered = hovered
-		updateborder()
-	end, function(input)
-		isdragged = true
-		updateborder()
-
+	local function ignore() end -- nothing lights up on hover, and nothing happens on release
+	makepressable(picker.window, frame, ignore, function(input)
 		startdrag(input, function(position)
 			move(getfraction(area, position))
-		end, function()
-			isdragged = false
-			updateborder()
-		end)
+		end, ignore)
 	end)
 
 	return area
