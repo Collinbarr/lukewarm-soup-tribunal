@@ -81,7 +81,6 @@ local slidetween = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirect
 local snaptween = TweenInfo.new(0) -- replaces a running tween and finishes right away
 local slidedistance = 8 -- how far pages and windows move while they fade in
 local filltween = TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-local cooltween = TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local slidertween = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
@@ -611,19 +610,10 @@ local function updatetoggle(toggle)
 	fadetext(toggle.label, islit and "text" or "textdim")
 end
 
--- turning on grows a white fill that cools down to the accent, turning off shrinks it
+-- the box fills up from the bottom and drains back down
 local function filltoggle(toggle)
-	local fill, value = toggle.fill, toggle.value
-	local fillsize = value and boxsize - 2 or 0
-
-	if value then
-		fill.BackgroundColor3 = library.theme.shine
-		animate(fill, cooltween, { BackgroundColor3 = library.theme.accent })
-	end
-	animate(fill, filltween, {
-		BackgroundTransparency = value and 0 or 1,
-		Size = UDim2.fromOffset(fillsize, fillsize),
-	})
+	local height = toggle.value and boxsize - 2 or 0
+	animate(toggle.fill, filltween, { Size = UDim2.fromOffset(boxsize - 2, height) })
 end
 
 function toggleclass:set(value)
@@ -760,12 +750,11 @@ function sectionclass:toggle(options)
 	createlayer(boxborder, "surface", 1)
 	local fill = create("Frame", {
 		Name = "fill",
-		AnchorPoint = Vector2.new(0.5, 0.5),
+		AnchorPoint = Vector2.new(0, 1),
 		BackgroundColor3 = library.theme.accent,
-		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(0, 0),
+		Position = UDim2.fromOffset(1, boxsize - 1),
+		Size = UDim2.fromOffset(boxsize - 2, 0),
 		Parent = box,
 	})
 
