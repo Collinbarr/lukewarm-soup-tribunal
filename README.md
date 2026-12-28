@@ -17,6 +17,7 @@ section:toggle({ name = "option", default = true, callback = print })
 - `section:toggle({ name, default, callback })` adds an on/off box, `toggle:set(true)` changes it and `toggle.value` reads it
 - right control shows or hides the ui, change it with `library.togglekey`
 - `library:toggle()` does the same from a script
+- `library:setshine(false)` turns off the moving shine
 - `library:unload()` removes everything
 - `library.theme` holds the colors, change them before making a window
 

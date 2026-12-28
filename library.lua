@@ -21,7 +21,9 @@ local library = {
 	connections = {},
 	guis = {},
 	windows = {},
+	shines = {},
 	open = true,
+	shineenabled = true,
 	togglekey = Enum.KeyCode.RightControl,
 	theme = {
 		outline = Color3.fromRGB(9, 9, 10),
@@ -404,6 +406,12 @@ end
 
 local shinefalloff = getfalloff()
 
+-- remembers a shine so library:setshine can show or hide it
+local function addshine(instance)
+	instance.Visible = library.shineenabled
+	library.shines[#library.shines + 1] = instance
+end
+
 -- a white glint that slowly crosses an accent bar and lights up the area around it
 -- the glow is made of 1px rows that get shorter and fainter further from the bar
 local function createshine(bar, width, reach)
@@ -447,6 +455,7 @@ local function createshine(bar, width, reach)
 	addlight("shine", reach, width * 0.6, accentheight, 1)
 
 	animate(glint, shinetween, { Position = UDim2.fromScale(1, 0) })
+	addshine(clip)
 end
 
 -- the same shine for text, a glowing white copy on top that only shows where the light is
@@ -467,6 +476,8 @@ local function createtextshine(label, text)
 		})
 		animate(gradient, shinetween, { Offset = Vector2.new(1, 0) })
 	end
+
+	addshine(copy)
 end
 
 local toggleclass = {}
@@ -1018,6 +1029,15 @@ function library:toggle(open)
 	end
 end
 
+-- turns the moving shine on or off everywhere
+function library:setshine(isenabled)
+	library.shineenabled = isenabled
+
+	for _, shine in library.shines do
+		shine.Visible = isenabled
+	end
+end
+
 function library:unload()
 	for _, connection in library.connections do
 		connection:Disconnect()
@@ -1039,6 +1059,7 @@ function library:unload()
 	table.clear(library.connections)
 	table.clear(library.guis)
 	table.clear(library.windows)
+	table.clear(library.shines)
 
 	if env.library == library then
 		env.library = nil

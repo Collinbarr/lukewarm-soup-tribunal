@@ -8,14 +8,15 @@ local window = library:window({
 	size = Vector2.new(500, 440),
 })
 
-local combat = window:tab("combat")
+local legit = window:tab("legit")
+local rage = window:tab("rage")
 local players = window:tab("players")
 local world = window:tab("world")
 local misc = window:tab("misc")
 local scripts = window:tab("scripts")
 local configs = window:tab("configs")
 
-for _, tab in { combat, players, world } do
+for _, tab in { legit, rage, players, world } do
 	local general = tab:subtab("general")
 	tab:subtab("advanced")
 	tab:subtab("other")
@@ -33,5 +34,14 @@ for _, tab in { combat, players, world } do
 	local right = general:section("extra", "right")
 	right:toggle({ name = "option four" })
 end
+
+local interface = configs:section("interface", "left")
+interface:toggle({
+	name = "shine",
+	default = library.shineenabled,
+	callback = function(value)
+		library:setshine(value)
+	end,
+})
 
 -- library:unload() removes everything
