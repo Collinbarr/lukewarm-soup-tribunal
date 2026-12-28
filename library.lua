@@ -83,6 +83,7 @@ local subtabareaheight = 36
 local contentpadding = 8
 local rowheight = 18
 local boxsize = 11
+local swatchwidth = boxsize + 3 -- color swatches are a little wider than toggles
 local barheight = 16
 local sliderheight = rowheight + barheight + 4 -- the name, the bar and a gap under it
 local valuetextsize = 12
@@ -97,6 +98,7 @@ local scrollspeed = 30 -- how many pixels long text scrolls each second
 local scrollwait = 1.5 -- how long it rests at the start and end
 local scrollfade = 0.25
 local fieldpadding = 5 -- space beside the text in a field or list
+local rowslide = 10 -- how far list rows move while they fade in or out
 local listrows = 4 -- how many items a list shows before it scrolls
 local dropdownrows = 6
 local patternsize = 512 -- the same size as the image
@@ -197,7 +199,7 @@ local function getimage(name, assetid)
 end
 
 local cogimage = getimage("cogsmooth.png", "rbxassetid://94267267860011")
-local patternimage = getimage("facets.png", "rbxassetid://119075931048503")
+local patternimage = getimage("contours.png", "rbxassetid://114410853227623")
 local shadowimage = getimage("shadow.png", "rbxassetid://120339600492523")
 
 local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
@@ -1044,27 +1046,64 @@ local function isselected(choice, item)
 	return item == choice.value
 end
 
-local function updateitem(choice, index)
-	local row, item = choice.rows[index], choice.items[index]
-	local islit = item ~= nil and isselected(choice, item)
-
-	row.frame.Visible = item ~= nil
-	local color = index % 2 == 0 and "rowlight" or "rowdark"
+local function updaterow(choice, row, info)
+	local islit = isselected(choice, row.item)
+	local color = row.index % 2 == 0 and "rowlight" or "rowdark"
 	if islit then
 		color = "rowselected"
 	elseif row.hovered then
 		color = "rowhover"
 	end
-	paint(row.frame, "BackgroundColor3", color)
-	row.mark.Visible = islit
-	row.label.Text = item ~= nil and tostring(item) or ""
-	paint(row.label, "TextColor3", islit and "accent" or row.hovered and "text" or "textdim")
+
+	paint(row.frame, "BackgroundColor3", color, info)
+	paint(row.label, "TextColor3", islit and "accent" or row.hovered and "text" or "textdim", info)
+	-- grows from the middle of the row
+	animate(row.mark, info and slidetween or snaptween, { Size = UDim2.new(0, 1, islit and 1 or 0, 0) })
 end
 
-local function updateitems(choice)
-	for index in choice.rows do
-		updateitem(choice, index)
+local function updaterows(choice)
+	for _, row in choice.rows do
+		updaterow(choice, row, hovertween)
 	end
+end
+
+local function faderow(row, isvisible, info)
+	animate(row.frame, info, { BackgroundTransparency = isvisible and 0 or 1 })
+	animate(row.mark, info, { BackgroundTransparency = isvisible and 0 or 1 })
+	animate(row.label, info, { TextTransparency = isvisible and 0 or 1 })
+	animate(row.label.UIStroke, info, { Transparency = isvisible and 0.2 or 1 })
+end
+
+-- fades a row out to the right, it's used again for the next new item
+local function removerow(choice, row)
+	row.isleaving = true
+	row.frame.ZIndex = 0 -- the rows that take its place slide over it
+	faderow(row, false, slidetween)
+
+	local tween = animate(row.frame, slidetween, {
+		Position = UDim2.fromOffset(rowslide, row.frame.Position.Y.Offset),
+	})
+	tween.Completed:Once(function()
+		row.frame.Visible = false
+		choice.spares[#choice.spares + 1] = row
+	end)
+end
+
+-- gets a row ready to fade in from the left
+local function addrow(choice, item, index)
+	local row = table.remove(choice.spares) or choice.createrow()
+	row.item, row.index = item, index
+	row.isleaving, row.hovered = false, false
+
+	row.label.Text = tostring(item)
+	row.frame.Position = UDim2.fromOffset(-rowslide, (index - 1) * rowheight)
+	row.frame.ZIndex = 1
+	row.frame.Visible = true
+	-- set right away, because the fade in that follows would replace a tween
+	row.frame.BackgroundTransparency, row.mark.BackgroundTransparency = 1, 1
+	row.label.TextTransparency, row.label.UIStroke.Transparency = 1, 1
+	updaterow(choice, row)
+	return row
 end
 
 -- puts the values in the same order as the items
@@ -1113,7 +1152,7 @@ function choiceclass:set(value)
 	end
 
 	self.value = value
-	updateitems(self)
+	updaterows(self)
 	if self.onchange then
 		self.onchange()
 	end
@@ -1143,12 +1182,38 @@ end
 -- replaces the items, the selected one stays selected if it's still there
 function choiceclass:setitems(items)
 	self.items = table.clone(items)
-	for index = #self.rows + 1, #items do
-		self.addrow(index)
+
+	-- the first items are just there, later changes are animated
+	local info = self.isready and slidetween or snaptween
+	self.isready = true
+
+	local oldrows = {}
+	for _, row in self.rows do
+		oldrows[row.item] = oldrows[row.item] or {}
+		table.insert(oldrows[row.item], row)
 	end
 
-	self.scroll.CanvasSize = UDim2.fromOffset(0, #items * rowheight)
-	updateitems(self)
+	self.rows = {}
+	for index, item in self.items do
+		local row = oldrows[item] and table.remove(oldrows[item], 1)
+		if row then
+			row.index = index
+			updaterow(self, row, hovertween)
+		else
+			row = addrow(self, item, index)
+			faderow(row, true, info)
+		end
+		self.rows[index] = row
+		animate(row.frame, info, { Position = UDim2.fromOffset(0, (index - 1) * rowheight) })
+	end
+
+	for _, rows in oldrows do
+		for _, row in rows do
+			removerow(self, row)
+		end
+	end
+
+	animate(self.scroll, info, { CanvasSize = UDim2.fromOffset(0, #items * rowheight) })
 	if self.onresize then
 		self.onresize()
 	end
@@ -1476,7 +1541,7 @@ local function createchoice(window, parent, multi, onpick)
 		CanvasSize = UDim2.new(),
 		ElasticBehavior = Enum.ElasticBehavior.Never,
 		ScrollBarImageColor3 = "accent",
-		ScrollBarThickness = 2,
+		ScrollBarThickness = 1,
 		ScrollingDirection = Enum.ScrollingDirection.Y,
 		Size = UDim2.fromScale(1, 1),
 		TopImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
@@ -1485,18 +1550,18 @@ local function createchoice(window, parent, multi, onpick)
 
 	local choice = setmetatable({
 		items = {},
-		rows = {},
+		rows = {}, -- in the same order as the items
+		spares = {}, -- hidden rows that can be used again
 		scroll = scroll,
 		multi = multi == true,
 		value = multi and {} or nil,
 	}, choiceclass)
 
-	function choice.addrow(index)
+	function choice.createrow()
 		local frame = create("Frame", {
 			Name = "item",
 			Active = true,
 			BorderSizePixel = 0,
-			Position = UDim2.fromOffset(0, (index - 1) * rowheight),
 			Size = UDim2.new(1, 0, 0, rowheight),
 			Parent = scroll,
 		})
@@ -1508,24 +1573,30 @@ local function createchoice(window, parent, multi, onpick)
 		-- an accent line on the left of the selected item
 		local mark = create("Frame", {
 			Name = "mark",
+			AnchorPoint = Vector2.new(0, 0.5),
 			BackgroundColor3 = "accent",
 			BorderSizePixel = 0,
-			Size = UDim2.new(0, 2, 1, 0),
+			Position = UDim2.fromScale(0, 0.5),
+			Size = UDim2.fromOffset(1, 0),
 			Parent = frame,
 		})
 
-		local row = { frame = frame, label = label, mark = mark, hovered = false }
-		choice.rows[index] = row
-
+		local row = { frame = frame, label = label, mark = mark }
 		listenpress(window, frame, function(ishovered)
 			row.hovered = ishovered
-			updateitem(choice, index)
+			if not row.isleaving then
+				updaterow(choice, row, hovertween)
+			end
 		end, function()
-			pickitem(choice, choice.items[index])
+			if row.isleaving then
+				return
+			end
+			pickitem(choice, row.item)
 			if onpick then
 				onpick()
 			end
 		end)
+		return row
 	end
 
 	return choice
@@ -2281,20 +2352,20 @@ function sectionclass:colorpicker(options)
 
 	local label = createlabel(row, options.name, "textdim")
 	label.Position = UDim2.fromOffset(0, -1)
-	label.Size = UDim2.new(1, -boxsize - 6, 1, 0)
+	label.Size = UDim2.new(1, -swatchwidth - 6, 1, 0)
 
-	-- as big as a toggle's box and with the same outline, with a checkerboard under the color
+	-- looks like a filled toggle, with a checkerboard under the color
 	local box = create("Frame", {
 		Name = "swatch",
 		AnchorPoint = Vector2.new(1, 0),
 		BackgroundColor3 = "outline",
 		BorderSizePixel = 0,
 		Position = UDim2.new(1, 0, 0, (rowheight - boxsize) / 2),
-		Size = UDim2.fromOffset(boxsize, boxsize),
+		Size = UDim2.fromOffset(swatchwidth, boxsize),
 		Parent = row,
 	})
-	local checker = createlayer(createlayer(box, "border", 1), "checkerlight", 1)
-	createchecker(checker, boxsize - 4, boxsize - 4, 4)
+	local checker = createlayer(box, "checkerlight", 1)
+	createchecker(checker, swatchwidth - 2, boxsize - 2, 3)
 	local swatch = createlayer(checker, "shine", 0) -- shows the picked color
 	addshade(swatch)
 
