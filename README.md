@@ -22,11 +22,14 @@ section:toggle({ name = "option", default = true, callback = print })
 - add `multi = true` to a dropdown or list to pick any number of items, then `default`, `:set`, `.value` and the callback use a list: `dropdown:set({ "head", "torso" })`
 - `section:textfield({ name, default, placeholder, callback })` adds a box to type in, the callback runs when typing ends. `field:set("text")` changes it and `field.value` reads it
 - `section:hotkey({ name, default, mode, callback })` adds a key that turns something on and off, `default` is a key like `Enum.KeyCode.E`. the callback gets if it's active, and so does `hotkey.active`. press it to pick another key, backspace removes the key and escape keeps the old one. right click it to pick the mode: `"hold"`, `"toggle"` or `"always"`. `hotkey:set(key, mode)` changes both
+- `toggle:hotkey({ default, mode })` adds a key to the right of a toggle that turns the toggle on and off
 - `section:label("text")` adds a line of text, `label:set("text")` changes it
 - `toggle:settings()` puts a cog on the right of a toggle, it opens a popup you add options to like a section: `toggle:settings():toggle({ name = "setting" })`
 - right control shows or hides the ui, change it with `library.togglekey`
 - `library:toggle()` does the same from a script
-- `library:setshine(false)` turns off the moving shine, `library:setshineparts({ "accent bar", "title", "groupboxes" })` chooses what has it
+- `library:setshine(false)` turns off the moving shine, `library:setshineparts({ "accent bar", "title", "groupboxes", "overlays" })` chooses what has it
+- `library:watermark({ title, accenttitle })` shows the title, fps, ping and time, `library:hotkeylist()` shows the hotkeys that are active. both stay on the screen when the ui is closed, can be dragged while it's open and have `:setvisible(false)`. configs save where they are
+- everything hides while roblox's escape menu is open
 - `library:unload()` removes everything
 - `library:settheme({ accent = Color3.fromRGB(255, 120, 40) })` recolors everything right away, `library.themecolors` lists the colors you can change
 

@@ -32,7 +32,8 @@ for _, tab in { combat, render, environment, character } do
 	settings:toggle({ name = "setting two" })
 	settings:slider({ name = "amount", min = 0, max = 1, step = 0.05, default = 0.5 })
 
-	left:toggle({ name = "option two" })
+	local optiontwo = left:toggle({ name = "option two" })
+	optiontwo:hotkey({ default = tab == combat and Enum.KeyCode.T or nil }) -- a key that turns the toggle on and off
 	left:toggle({
 		name = "option three",
 		callback = function(value)
@@ -89,7 +90,7 @@ for _, tab in { combat, render, environment, character } do
 	local keys = general:section("hotkeys", "left")
 	keys:hotkey({
 		name = "hotkey", -- press it to pick a key, right click it to pick hold, toggle or always
-		default = Enum.KeyCode.E,
+		default = tab == combat and Enum.KeyCode.E or nil,
 		mode = "toggle",
 		callback = function(isactive)
 			print("hotkey is", isactive)
@@ -128,11 +129,31 @@ shine:toggle({
 })
 shine:dropdown({
 	name = "shows on",
-	items = { "accent bar", "title", "groupboxes" },
+	items = { "accent bar", "title", "groupboxes", "overlays" },
 	default = library.shineparts,
 	multi = true, -- any number of items can be picked
 	callback = function(parts)
 		library:setshineparts(parts)
+	end,
+})
+
+-- these stay on the screen when the ui is closed, drag them while it's open
+local watermark = library:watermark({ title = "spectral", accenttitle = "scripts" })
+local hotkeylist = library:hotkeylist()
+
+local overlays = uisettings:section("overlays", "right")
+overlays:toggle({
+	name = "watermark",
+	default = true,
+	callback = function(value)
+		watermark:setvisible(value)
+	end,
+})
+overlays:toggle({
+	name = "hotkeys",
+	default = true,
+	callback = function(value)
+		hotkeylist:setvisible(value)
 	end,
 })
 

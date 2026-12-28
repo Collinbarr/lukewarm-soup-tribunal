@@ -25,8 +25,10 @@ local library = {
 	shines = {},
 	open = true,
 	shineenabled = true,
-	shineparts = { "accent bar", "title", "groupboxes" }, -- what has a shine, change it with setshineparts
+	shineparts = { "accent bar", "title", "groupboxes", "overlays" }, -- what has a shine, change it with setshineparts
 	togglekey = Enum.KeyCode.RightControl,
+	overlays = {},
+	ismenuopen = guiservice.MenuIsOpen, -- roblox's escape menu, everything hides while it's open
 	options = {}, -- every option that's saved in configs, by where it is in the ui
 	theme = {
 		accent = Color3.fromRGB(142, 148, 235), -- periwinkle
@@ -38,7 +40,7 @@ local library = {
 		outline = Color3.fromRGB(20, 20, 21),
 		text = Color3.fromRGB(240, 240, 242),
 		textdim = Color3.fromRGB(188, 188, 192),
-		pattern = Color3.fromRGB(255, 255, 255), -- drawn very faintly over the sunken areas
+		pattern = Color3.fromRGB(157, 157, 255), -- drawn very faintly over the sunken areas
 		shine = Color3.fromRGB(255, 255, 255),
 		checkerlight = Color3.fromRGB(112, 113, 117),
 		checkerdark = Color3.fromRGB(66, 67, 70),
@@ -107,6 +109,9 @@ local shadowsize = 24 -- how far the window's shadow reaches
 local cogsize = 12 -- the same size as the image, scaling it would blur it
 local popupwidth = 150
 local menuwidth = 96 -- right click menus
+local watermarkheight = 26
+local hotkeylistwidth = 180
+local hotkeylistheader = 26 -- the height of the hotkey overlay when nothing is active
 local keyheight = 16 -- the box that shows a hotkey
 local popuppadding = 5
 local popupgap = 4
@@ -203,6 +208,7 @@ local patternimage = getimage("contours.png", "rbxassetid://114410853227623")
 local shadowimage = getimage("shadow.png", "rbxassetid://120339600492523")
 
 local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
+local overlayorder = -11
 
 -- the colors that are mixed from the ones in library.themecolors
 local function mixcolors()
@@ -312,7 +318,7 @@ end
 
 local function iswindowopen()
 	for _, window in library.windows do
-		if library.open and window.frame.Visible then
+		if library.open and not library.ismenuopen and window.frame.Visible then
 			return true
 		end
 	end
@@ -860,6 +866,22 @@ local function filltoggle(toggle)
 	animate(toggle.fill, filltween, { Size = UDim2.fromOffset(boxsize - 2, height) })
 end
 
+-- the row ends before the cog and hotkey, so pressing those doesn't press the toggle
+local function layouttoggle(toggle)
+	local row, right = toggle.row, 0
+	if toggle.hascog then
+		right = rowheight
+	end
+
+	local holder = toggle.keyholder
+	if holder then
+		local width = holder.Size.X.Offset
+		holder.Position = row.Position + UDim2.new(1, -sectionpadding * 2 - right - width, 0, 0)
+		right = right + width
+	end
+	row.Size = UDim2.new(1, -sectionpadding * 2 - right, 0, rowheight)
+end
+
 function toggleclass:set(value)
 	local ischanged = value ~= self.value
 	self.value = value
@@ -867,6 +889,9 @@ function toggleclass:set(value)
 	if ischanged then
 		updatetoggle(self)
 		filltoggle(self)
+		if self.linkedhotkey then
+			self.linkedhotkey:sync(value)
+		end
 	end
 
 	if self.callback then
@@ -2024,9 +2049,12 @@ end
 local hotkeymodes = { "hold", "toggle", "always" }
 local hotkeys = {}
 local listening -- the hotkey that's waiting for a key
+local hotkeyhooks = {} -- functions that run when a hotkey changes
 
 local hotkeyclass = {}
 hotkeyclass.__index = hotkeyclass
+
+local shortwords = { left = "l", right = "r", control = "ctrl", page = "pg" }
 
 local function getkeyname(key)
 	if not key then
@@ -2037,26 +2065,50 @@ local function getkeyname(key)
 	if button then
 		return "mouse " .. button
 	end
-	-- number keys are called one, two and so on, their value is the character
-	if key.Value >= Enum.KeyCode.Zero.Value and key.Value <= Enum.KeyCode.Nine.Value then
+	-- letters, numbers and symbols have the character as their value
+	if key.Value > 32 and key.Value < 127 then
 		return string.char(key.Value)
 	end
-	return string.lower((string.gsub(key.Name, "(%l)(%u)", "%1 %2")))
+	local name = string.lower((string.gsub(key.Name, "(%l)(%u)", "%1 %2")))
+	return (string.gsub(name, "%a+", shortwords))
 end
 
+-- the box fills with the accent color while the hotkey is active, like a toggle
 local function updatehotkey(hotkey)
 	local islistening = listening == hotkey
 	local isopen = hotkey.window.popup == hotkey.menu
 	local islit = hotkey.hovered or islistening or isopen
 
 	hotkey.keylabel.Text = islistening and "..." or getkeyname(hotkey.key)
-	paint(hotkey.border, "BackgroundColor3", islit and "accent" or "border", hovertween)
-	fadetext(hotkey.label, (islit or hotkey.active) and "text" or "textdim")
-	fadetext(hotkey.keylabel, (islistening or hotkey.active) and "accent" or islit and "text" or "textdim")
+	paint(hotkey.border, "BackgroundColor3", (islit or hotkey.active) and "accent" or "border", hovertween)
+	paint(hotkey.surface, "BackgroundColor3", hotkey.active and "accent" or "control", filltween)
+	fadetext(hotkey.keylabel, (islit or hotkey.active) and "text" or "textdim")
+	if hotkey.label then
+		fadetext(hotkey.label, (islit or hotkey.active) and "text" or "textdim")
+	end
+
+	-- the dots pulse while it waits for a key
+	if islistening and not hotkey.pulse then
+		hotkey.pulse = animate(hotkey.keylabel, blinktween, { TextTransparency = 0.7 })
+	elseif hotkey.pulse and not islistening then
+		hotkey.pulse:Cancel()
+		hotkey.pulse = nil
+		hotkey.keylabel.TextTransparency = 0
+	end
+
+	for _, hook in hotkeyhooks do
+		hook()
+	end
 end
 
 local function setactive(hotkey, isactive)
 	if isactive == hotkey.active then
+		return
+	end
+
+	-- a toggle's hotkey presses the toggle, which calls sync
+	if hotkey.toggle then
+		hotkey.toggle:set(isactive)
 		return
 	end
 
@@ -2065,6 +2117,11 @@ local function setactive(hotkey, isactive)
 	if hotkey.callback then
 		task.spawn(hotkey.callback, isactive)
 	end
+end
+
+function hotkeyclass:sync(isactive)
+	self.active = isactive
+	updatehotkey(self)
 end
 
 local function stoplistening()
@@ -2082,6 +2139,7 @@ function hotkeyclass:set(key, mode)
 		error('hotkey mode must be "hold", "toggle" or "always"', 2)
 	end
 
+	local isnewmode = mode ~= nil and mode ~= self.mode
 	if key ~= nil then
 		self.key = key or nil
 	end
@@ -2090,7 +2148,12 @@ function hotkeyclass:set(key, mode)
 		self.menuchoice:set(mode)
 	end
 
-	setactive(self, self.mode == "always")
+	-- picking another key keeps it on, removing the key or changing the mode doesn't
+	if self.mode == "always" then
+		setactive(self, true)
+	elseif isnewmode or (key == false and not self.toggle) then
+		setactive(self, false)
+	end
 	updatehotkey(self)
 end
 
@@ -2103,6 +2166,9 @@ function hotkeyclass:setsaved(saved)
 	if saved.key then
 		local list = string.find(saved.key, "^MouseButton") and Enum.UserInputType or Enum.KeyCode
 		key = list[saved.key]
+	end
+	if self.toggle and table.find(hotkeymodes, saved.mode) then
+		self.mode = saved.mode -- the toggle saves if it's on itself, so the new mode shouldn't change that
 	end
 	self:set(key, saved.mode)
 end
@@ -2149,7 +2215,7 @@ connect(userinputservice.InputBegan, function(input, isused)
 
 	-- clicks on guis don't count, and neither does typing
 	local ismouse = input.UserInputType ~= Enum.UserInputType.Keyboard
-	if not key or (ismouse and isused) or userinputservice:GetFocusedTextBox() then
+	if not key or library.ismenuopen or (ismouse and isused) or userinputservice:GetFocusedTextBox() then
 		return
 	end
 
@@ -2178,20 +2244,10 @@ connect(userinputservice.WindowFocusReleased, function()
 	end
 end)
 
--- a key that turns something on and off, press it to pick a key and right click it to pick a mode
--- options are name, default, mode and callback, which gets if the hotkey is active
-function sectionclass:hotkey(options)
-	if self.ispopup then
-		error("a hotkey can't be inside a settings popup", 2)
-	end
-
-	local window = self.window
-	local row = createrow(self, options.name, rowheight)
-	row.Active = true
-
-	local label = createlabel(row, options.name, "textdim")
-	label.Position = UDim2.fromOffset(0, -1)
-
+-- adds the box with the key to the right of area, pressing area picks a key and right clicking it a mode
+-- options are default, mode and callback, link has the label or toggle that goes with it
+local function createhotkey(section, area, options, link)
+	local window = section.window
 	local box = create("Frame", {
 		Name = "key",
 		AnchorPoint = Vector2.new(1, 0),
@@ -2199,7 +2255,7 @@ function sectionclass:hotkey(options)
 		BorderSizePixel = 0,
 		Position = UDim2.new(1, 0, 0, (rowheight - keyheight) / 2),
 		Size = UDim2.fromOffset(keyheight, keyheight),
-		Parent = row,
+		Parent = area,
 	})
 	local border = createlayer(box, "border", 1)
 	local surface = createlayer(border, "control", 1)
@@ -2211,30 +2267,39 @@ function sectionclass:hotkey(options)
 	keylabel.TextSize = valuetextsize
 	keylabel.TextXAlignment = Enum.TextXAlignment.Center
 
+	local toggle = link.toggle
+
 	-- the box is as wide as the name of the key needs
 	local function resize()
 		local width = math.max(math.ceil(keylabel.TextBounds.X) + 12, keyheight + 4)
 		animate(box, slidertween, { Size = UDim2.fromOffset(width, keyheight) })
+		if toggle then
+			area.Size = UDim2.fromOffset(width, rowheight)
+			layouttoggle(toggle)
+		end
 	end
 	connect(keylabel:GetPropertyChangedSignal("TextBounds"), resize)
 
 	local hotkey = setmetatable({
 		window = window,
+		name = options.name,
 		mode = options.mode or "toggle",
-		active = false,
+		active = toggle ~= nil and toggle.value,
 		hovered = false,
-		label = label,
+		toggle = toggle,
+		label = link.label,
 		border = border,
+		surface = surface,
 		keylabel = keylabel,
 	}, hotkeyclass)
 
-	hotkey.menu, hotkey.menuchoice = createmenu(window, row, hotkeymodes, function()
+	hotkey.menu, hotkey.menuchoice = createmenu(window, area, hotkeymodes, function()
 		updatehotkey(hotkey)
 	end, function()
 		return listening == nil -- the right button is being picked as the key
 	end)
 
-	makepressable(window, row, function(ishovered)
+	makepressable(window, area, function(ishovered)
 		hotkey.hovered = ishovered
 		updatehotkey(hotkey)
 	end, function()
@@ -2249,6 +2314,7 @@ function sectionclass:hotkey(options)
 		end)
 	end)
 
+	hotkeys[#hotkeys + 1] = hotkey
 	hotkey:set(options.default, hotkey.mode)
 	resize()
 
@@ -2259,197 +2325,248 @@ function sectionclass:hotkey(options)
 			hotkey:set(nil, mode)
 		end
 	end
-	hotkeys[#hotkeys + 1] = hotkey
-	addoption(self, options, hotkey)
 	return hotkey
 end
 
--- a checkerboard that shows through see-through colors
-local function createchecker(parent, width, height, cellsize)
-	paint(parent, "BackgroundColor3", "checkerlight")
-
-	for y = 0, height - 1, cellsize do
-		for x = (y / cellsize) % 2 * cellsize, width - 1, cellsize * 2 do
-			create("Frame", {
-				Name = "cell",
-				BackgroundColor3 = "checkerdark",
-				BorderSizePixel = 0,
-				Position = UDim2.fromOffset(x, y),
-				Size = UDim2.fromOffset(math.min(cellsize, width - x), math.min(cellsize, height - y)),
-				Parent = parent,
-			})
-		end
-	end
-end
-
--- a bordered part of a color picker that calls move(x, y) from 0 to 1 while it's dragged
-local function createpickerarea(picker, name, x, y, width, height, move)
-	local frame = create("Frame", {
-		Name = name,
-		Active = true,
-		BackgroundColor3 = "outline",
-		BorderSizePixel = 0,
-		Position = UDim2.fromOffset(x, y),
-		Size = UDim2.fromOffset(width, height),
-		Parent = picker.popup.content,
-	})
-	local area = createlayer(createlayer(frame, "border", 1), "shine", 1) -- gets its own color later
-
-	local function ignore() end -- nothing lights up on hover, and nothing happens on release
-	makepressable(picker.window, frame, ignore, function(input)
-		startdrag(input, function(position)
-			move(getfraction(area, position))
-		end, ignore)
-	end)
-
-	return area
-end
-
--- a frame that covers all of its parent and fades out in one direction
-local function createfade(parent, color, rotation, from, to)
-	local fade = create("Frame", {
-		Name = "fade",
-		BackgroundColor3 = color,
-		BorderSizePixel = 0,
-		Size = UDim2.fromScale(1, 1),
-		Parent = parent,
-	})
-	create("UIGradient", {
-		Rotation = rotation,
-		Transparency = NumberSequence.new(from, to),
-		Parent = fade,
-	})
-	return fade
-end
-
--- a white mark with a dark outline
-local function createmarker(parent, size)
-	local marker = create("Frame", {
-		Name = "marker",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		BackgroundColor3 = "outline",
-		BorderSizePixel = 0,
-		Size = size,
-		ZIndex = 2,
-		Parent = parent,
-	})
-	createlayer(marker, "shine", 1)
-	return marker
-end
-
-local copiedcolor -- shared by every color picker, so a color can be pasted into another one
-
--- adds a color swatch that opens a color picker, right clicking it can copy and paste the color
--- options are name, default, alpha and callback, which gets the color and alpha
--- alpha = false leaves out the alpha bar
-function sectionclass:colorpicker(options)
+-- a key that turns something on and off, press it to pick a key and right click it to pick a mode
+-- options are name, default, mode and callback, which gets if the hotkey is active
+function sectionclass:hotkey(options)
 	if self.ispopup then
-		error("a color picker can't be inside a settings popup", 2)
+		error("a hotkey can't be inside a settings popup", 2)
 	end
 
 	local row = createrow(self, options.name, rowheight)
 	row.Active = true
-
 	local label = createlabel(row, options.name, "textdim")
 	label.Position = UDim2.fromOffset(0, -1)
-	label.Size = UDim2.new(1, -swatchwidth - 6, 1, 0)
 
-	-- looks like a filled toggle, with a checkerboard under the color
-	local box = create("Frame", {
-		Name = "swatch",
-		AnchorPoint = Vector2.new(1, 0),
-		BackgroundColor3 = "outline",
-		BorderSizePixel = 0,
-		Position = UDim2.new(1, 0, 0, (rowheight - boxsize) / 2),
-		Size = UDim2.fromOffset(swatchwidth, boxsize),
-		Parent = row,
+	local hotkey = createhotkey(self, row, options, { label = label })
+	addoption(self, options, hotkey)
+	return hotkey
+end
+
+-- adds a key to the right of the toggle that turns it on and off, options are default and mode
+function toggleclass:hotkey(options)
+	local section = self.section
+	if section.ispopup then
+		error("a toggle in a settings popup can't have a hotkey", 2)
+	end
+	if self.linkedhotkey then
+		error("this toggle already has a hotkey", 2)
+	end
+
+	self.keyholder = create("Frame", {
+		Name = "hotkey",
+		Active = true,
+		BackgroundTransparency = 1,
+		Parent = section.body,
 	})
-	local checker = createlayer(box, "checkerlight", 1)
-	createchecker(checker, swatchwidth - 2, boxsize - 2, 3)
-	local swatch = createlayer(checker, "shine", 0) -- shows the picked color
-	addshade(swatch)
 
-	-- a square for saturation and brightness, hue on its right and alpha below both
-	local width = popupwidth - pickerpadding * 2
-	local squaresize = width - pickerpadding - pickerbarsize
-	local alphatop = pickerpadding * 2 + squaresize
+	options = options or {}
+	local keyoptions = { name = self.name, default = options.default, mode = options.mode }
+	local hotkey = createhotkey(section, self.keyholder, keyoptions, { toggle = self })
+	self.linkedhotkey = hotkey
+	hotkey:sync(self.value)
+	addoption(section, { name = self.name .. "/hotkey", save = options.save }, hotkey)
+	return hotkey
+end
 
-	local picker = setmetatable({
-		window = self.window,
-		hue = 0,
-		alpha = 1,
-		swatch = swatch,
-	}, pickerclass)
-	local hasalpha = options.alpha ~= false
-	local height = hasalpha and alphatop + pickerbarsize + pickerpadding or alphatop
-	local menu, menuchoice
-	local function update()
-		local popup = self.window.popup
-		local islit = picker.popup.hovered or popup == picker.popup or popup == menu
-		fadetext(label, islit and "text" or "textdim")
-	end
-	picker.popup = createpopup(self.window, row, height, update)
+do
+	-- a checkerboard that shows through see-through colors
+	local function createchecker(parent, width, height, cellsize)
+		paint(parent, "BackgroundColor3", "checkerlight")
 
-	menu, menuchoice = createmenu(self.window, row, { "copy color", "paste color" }, update)
-	function menuchoice.callback(item)
-		if item == "copy color" then
-			copiedcolor = { color = picker.color, alpha = picker.alpha }
-			if setclipboard then
-				setclipboard("#" .. picker.color:ToHex())
+		for y = 0, height - 1, cellsize do
+			for x = (y / cellsize) % 2 * cellsize, width - 1, cellsize * 2 do
+				create("Frame", {
+					Name = "cell",
+					BackgroundColor3 = "checkerdark",
+					BorderSizePixel = 0,
+					Position = UDim2.fromOffset(x, y),
+					Size = UDim2.fromOffset(math.min(cellsize, width - x), math.min(cellsize, height - y)),
+					Parent = parent,
+				})
 			end
-		elseif item == "paste color" and copiedcolor then
-			picker:set(copiedcolor.color, hasalpha and copiedcolor.alpha or 1)
 		end
-		menuchoice:set(nil) -- so the same one can be picked again
 	end
 
-	picker.square = createpickerarea(
-		picker,
-		"square",
-		pickerpadding,
-		pickerpadding,
-		squaresize,
-		squaresize,
-		function(x, y)
-			setpicker(picker, picker.hue, x, 1 - y, picker.alpha)
-		end
-	)
-	createfade(picker.square, Color3.new(1, 1, 1), 0, 0, 1)
-	createfade(picker.square, Color3.new(0, 0, 0), 90, 1, 0)
-	picker.squaremarker = createmarker(picker.square, UDim2.fromOffset(6, 6))
+	-- a bordered part of a color picker that calls move(x, y) from 0 to 1 while it's dragged
+	local function createpickerarea(picker, name, x, y, width, height, move)
+		local frame = create("Frame", {
+			Name = name,
+			Active = true,
+			BackgroundColor3 = "outline",
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(x, y),
+			Size = UDim2.fromOffset(width, height),
+			Parent = picker.popup.content,
+		})
+		local area = createlayer(createlayer(frame, "border", 1), "shine", 1) -- gets its own color later
 
-	local huearea = createpickerarea(
-		picker,
-		"hue",
-		pickerpadding * 2 + squaresize,
-		pickerpadding,
-		pickerbarsize,
-		squaresize,
-		function(_, y)
-			setpicker(picker, y, picker.saturation, picker.brightness, picker.alpha)
-		end
-	)
-	local hues = {}
-	for step = 0, 6 do
-		hues[step + 1] = ColorSequenceKeypoint.new(step / 6, Color3.fromHSV(step / 6, 1, 1))
-	end
-	huearea.BackgroundColor3 = Color3.new(1, 1, 1)
-	create("UIGradient", { Color = ColorSequence.new(hues), Rotation = 90, Parent = huearea })
-	picker.huemarker = createmarker(huearea, UDim2.new(1, 2, 0, 4))
-
-	if hasalpha then
-		local alphaarea = createpickerarea(picker, "alpha", pickerpadding, alphatop, width, pickerbarsize, function(x)
-			setpicker(picker, picker.hue, picker.saturation, picker.brightness, x)
+		local function ignore() end -- nothing lights up on hover, and nothing happens on release
+		makepressable(picker.window, frame, ignore, function(input)
+			startdrag(input, function(position)
+				move(getfraction(area, position))
+			end, ignore)
 		end)
-		createchecker(alphaarea, width - 4, pickerbarsize - 4, 5)
-		picker.alphafill = createfade(alphaarea, Color3.new(1, 1, 1), 0, 1, 0)
-		picker.alphamarker = createmarker(alphaarea, UDim2.new(0, 4, 1, 2))
+
+		return area
 	end
 
-	picker:set(options.default or Color3.new(1, 1, 1), hasalpha and options.alpha or 1)
-	picker.callback = options.callback -- added last so the default doesn't call it
-	addoption(self, options, picker)
-	return picker
+	-- a frame that covers all of its parent and fades out in one direction
+	local function createfade(parent, color, rotation, from, to)
+		local fade = create("Frame", {
+			Name = "fade",
+			BackgroundColor3 = color,
+			BorderSizePixel = 0,
+			Size = UDim2.fromScale(1, 1),
+			Parent = parent,
+		})
+		create("UIGradient", {
+			Rotation = rotation,
+			Transparency = NumberSequence.new(from, to),
+			Parent = fade,
+		})
+		return fade
+	end
+
+	-- a white mark with a dark outline
+	local function createmarker(parent, size)
+		local marker = create("Frame", {
+			Name = "marker",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			BackgroundColor3 = "outline",
+			BorderSizePixel = 0,
+			Size = size,
+			ZIndex = 2,
+			Parent = parent,
+		})
+		createlayer(marker, "shine", 1)
+		return marker
+	end
+
+	local copiedcolor -- shared by every color picker, so a color can be pasted into another one
+
+	-- adds a color swatch that opens a color picker, right clicking it can copy and paste the color
+	-- options are name, default, alpha and callback, which gets the color and alpha
+	-- alpha = false leaves out the alpha bar
+	function sectionclass:colorpicker(options)
+		if self.ispopup then
+			error("a color picker can't be inside a settings popup", 2)
+		end
+
+		local row = createrow(self, options.name, rowheight)
+		row.Active = true
+
+		local label = createlabel(row, options.name, "textdim")
+		label.Position = UDim2.fromOffset(0, -1)
+		label.Size = UDim2.new(1, -swatchwidth - 6, 1, 0)
+
+		-- looks like a filled toggle, with a checkerboard under the color
+		local box = create("Frame", {
+			Name = "swatch",
+			AnchorPoint = Vector2.new(1, 0),
+			BackgroundColor3 = "outline",
+			BorderSizePixel = 0,
+			Position = UDim2.new(1, 0, 0, (rowheight - boxsize) / 2),
+			Size = UDim2.fromOffset(swatchwidth, boxsize),
+			Parent = row,
+		})
+		local checker = createlayer(box, "checkerlight", 1)
+		createchecker(checker, swatchwidth - 2, boxsize - 2, 3)
+		local swatch = createlayer(checker, "shine", 0) -- shows the picked color
+		addshade(swatch)
+
+		-- a square for saturation and brightness, hue on its right and alpha below both
+		local width = popupwidth - pickerpadding * 2
+		local squaresize = width - pickerpadding - pickerbarsize
+		local alphatop = pickerpadding * 2 + squaresize
+
+		local picker = setmetatable({
+			window = self.window,
+			hue = 0,
+			alpha = 1,
+			swatch = swatch,
+		}, pickerclass)
+		local hasalpha = options.alpha ~= false
+		local height = hasalpha and alphatop + pickerbarsize + pickerpadding or alphatop
+		local menu, menuchoice
+		local function update()
+			local popup = self.window.popup
+			local islit = picker.popup.hovered or popup == picker.popup or popup == menu
+			fadetext(label, islit and "text" or "textdim")
+		end
+		picker.popup = createpopup(self.window, row, height, update)
+
+		menu, menuchoice = createmenu(self.window, row, { "copy color", "paste color" }, update)
+		function menuchoice.callback(item)
+			if item == "copy color" then
+				copiedcolor = { color = picker.color, alpha = picker.alpha }
+				if setclipboard then
+					setclipboard("#" .. picker.color:ToHex())
+				end
+			elseif item == "paste color" and copiedcolor then
+				picker:set(copiedcolor.color, hasalpha and copiedcolor.alpha or 1)
+			end
+			menuchoice:set(nil) -- so the same one can be picked again
+		end
+
+		picker.square = createpickerarea(
+			picker,
+			"square",
+			pickerpadding,
+			pickerpadding,
+			squaresize,
+			squaresize,
+			function(x, y)
+				setpicker(picker, picker.hue, x, 1 - y, picker.alpha)
+			end
+		)
+		createfade(picker.square, Color3.new(1, 1, 1), 0, 0, 1)
+		createfade(picker.square, Color3.new(0, 0, 0), 90, 1, 0)
+		picker.squaremarker = createmarker(picker.square, UDim2.fromOffset(6, 6))
+
+		local huearea = createpickerarea(
+			picker,
+			"hue",
+			pickerpadding * 2 + squaresize,
+			pickerpadding,
+			pickerbarsize,
+			squaresize,
+			function(_, y)
+				setpicker(picker, y, picker.saturation, picker.brightness, picker.alpha)
+			end
+		)
+		local hues = {}
+		for step = 0, 6 do
+			hues[step + 1] = ColorSequenceKeypoint.new(step / 6, Color3.fromHSV(step / 6, 1, 1))
+		end
+		huearea.BackgroundColor3 = Color3.new(1, 1, 1)
+		create("UIGradient", { Color = ColorSequence.new(hues), Rotation = 90, Parent = huearea })
+		picker.huemarker = createmarker(huearea, UDim2.new(1, 2, 0, 4))
+
+		if hasalpha then
+			local alphaarea = createpickerarea(
+				picker,
+				"alpha",
+				pickerpadding,
+				alphatop,
+				width,
+				pickerbarsize,
+				function(x)
+					setpicker(picker, picker.hue, picker.saturation, picker.brightness, x)
+				end
+			)
+			createchecker(alphaarea, width - 4, pickerbarsize - 4, 5)
+			picker.alphafill = createfade(alphaarea, Color3.new(1, 1, 1), 0, 1, 0)
+			picker.alphamarker = createmarker(alphaarea, UDim2.new(0, 4, 1, 2))
+		end
+
+		picker:set(options.default or Color3.new(1, 1, 1), hasalpha and options.alpha or 1)
+		picker.callback = options.callback -- added last so the default doesn't call it
+		addoption(self, options, picker)
+		return picker
+	end
 end
 
 local function createbutton(window, row, options, index, count)
@@ -2561,8 +2678,8 @@ function toggleclass:settings()
 		error("a toggle in a settings popup can't have its own settings", 2)
 	end
 
-	-- the row ends before the cog, so pressing the cog doesn't press the toggle
-	row.Size = row.Size - UDim2.fromOffset(rowheight, 0)
+	self.hascog = true
+	layouttoggle(self)
 	local button = create("Frame", {
 		Name = "settings",
 		Active = true,
@@ -2849,13 +2966,10 @@ function windowclass:tab(name, side)
 	return createtab(self, name, self, self.pageholder, side == "bottom")
 end
 
-function library:window(options)
-	options = options or {}
-
-	local size = options.size or Vector2.new(560, 480)
-	local viewport = workspace.CurrentCamera.ViewportSize
-
-	local gui = creategui(windoworder)
+-- the frame of a window or overlay, with an accent bar on top and a shadow around it
+-- it starts hidden, windowclass.animateopen shows it
+local function createpanel(order, position, size, glintwidth, glow, shinepart)
+	local gui = creategui(order)
 	gui.Enabled = false
 
 	local group = create("CanvasGroup", {
@@ -2873,10 +2987,7 @@ function library:window(options)
 		Active = true, -- keeps clicks from reaching the game
 		BackgroundColor3 = "outline",
 		BorderSizePixel = 0,
-		Position = UDim2.fromOffset(
-			math.max(math.floor((viewport.X - size.X) / 2), 0),
-			math.max(math.floor((viewport.Y - size.Y) / 2), 0)
-		),
+		Position = UDim2.fromOffset(position.X, position.Y),
 		Size = UDim2.fromOffset(size.X, size.Y),
 		Parent = group,
 	})
@@ -2896,6 +3007,280 @@ function library:window(options)
 		Parent = frame,
 	})
 
+	local surface = createlayer(createlayer(frame, "border", 1), "surface", 1)
+	local bar = create("Frame", {
+		Name = "accent",
+		BackgroundColor3 = "accent",
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, accentheight),
+		Parent = surface,
+	})
+	createshine(bar, glintwidth, glow, shinepart)
+
+	return gui, group, frame, surface
+end
+
+-- puts text with its second half in the accent color on a label, and keeps it up to date with the theme
+local function setaccenttext(label, firsthalf, secondhalf)
+	label.RichText = true
+	local function update()
+		local accent = library.theme.accent:ToHex()
+		label.Text = string.format('%s<font color="#%s">%s</font>', firsthalf, accent, secondhalf)
+	end
+	update()
+	themehooks[#themehooks + 1] = update
+end
+
+-- shows or hides everything that should be, with an animation for what changed
+local function updatevisibility()
+	for _, window in library.windows do
+		local isvisible = library.open and not library.ismenuopen
+		if window.isshown ~= isvisible then
+			window.isshown = isvisible
+			window:animateopen(isvisible)
+		end
+	end
+
+	for _, overlay in library.overlays do
+		local isvisible = overlay.enabled and not library.ismenuopen
+		if overlay.isshown ~= isvisible then
+			overlay.isshown = isvisible
+			overlay:animateopen(isvisible)
+		end
+		overlay.frame.Active = library.open -- clicks go through to the game while the ui is closed
+	end
+end
+
+local function setmenuopen(isopen)
+	library.ismenuopen = isopen
+	stoplistening()
+	for _, window in library.windows do
+		closepopup(window)
+	end
+	updatevisibility()
+end
+
+connect(guiservice.MenuOpened, function()
+	setmenuopen(true)
+end)
+connect(guiservice.MenuClosed, function()
+	setmenuopen(false)
+end)
+
+local overlayclass = { animateopen = windowclass.animateopen }
+overlayclass.__index = overlayclass
+
+function overlayclass:setvisible(isvisible)
+	self.enabled = isvisible
+	updatevisibility()
+end
+
+-- moves the overlay, keeping it on the screen
+function overlayclass:setposition(x, y)
+	local limit = workspace.CurrentCamera.ViewportSize - Vector2.new(self.width, self.height)
+	self.frame.Position = UDim2.fromOffset(
+		math.round(math.clamp(x, 0, math.max(limit.X, 0))),
+		math.round(math.clamp(y, 0, math.max(limit.Y, 0)))
+	)
+end
+
+-- overlays on the right side of the screen grow to the left
+function overlayclass:resize(width, height)
+	local x, y = self.frame.Position.X.Offset, self.frame.Position.Y.Offset
+	if x + self.width / 2 > workspace.CurrentCamera.ViewportSize.X / 2 then
+		x = x + self.width - width
+	end
+
+	self.width, self.height = width, height
+	animate(self.frame, slidetween, { Size = UDim2.fromOffset(width, height) })
+	self:setposition(x, y)
+end
+
+function overlayclass:getsaved()
+	return { x = self.frame.Position.X.Offset, y = self.frame.Position.Y.Offset }
+end
+
+function overlayclass:setsaved(saved)
+	self:setposition(tonumber(saved.x) or 0, tonumber(saved.y) or 0)
+end
+
+-- a small panel that stays on the screen when the ui is closed, it can be dragged while the ui is open
+local function createoverlay(name, position, width, height)
+	local size = Vector2.new(width, height)
+	local gui, group, frame, surface =
+		createpanel(overlayorder, position, size, sectionshinewidth, sectionshineglow, "overlays")
+
+	local overlay = setmetatable({
+		gui = gui,
+		group = group,
+		frame = frame,
+		surface = surface,
+		width = width,
+		height = height,
+		pressables = {}, -- none, all of it can be dragged
+		enabled = true,
+	}, overlayclass)
+	library.overlays[#library.overlays + 1] = overlay
+	library.options["overlays/" .. name] = overlay -- configs save where it is
+
+	overlay:setposition(position.X, position.Y)
+	makedraggable(overlay)
+	return overlay
+end
+
+-- shows the title, fps, ping and time in the top right, options are title and accenttitle
+-- overlay:setvisible(false) hides it
+function library:watermark(options)
+	options = options or {}
+	local firsthalf, secondhalf = options.title or "spectral", options.accenttitle or "scripts"
+	local viewport = workspace.CurrentCamera.ViewportSize
+	local overlay = createoverlay("watermark", Vector2.new(viewport.X - 210, 10), 200, watermarkheight)
+
+	local title = createlabel(overlay.surface, "", "text")
+	title.AutomaticSize = Enum.AutomaticSize.X
+	title.FontFace = library.boldfont
+	title.Position = UDim2.fromOffset(edge, accentheight - 1)
+	title.Size = UDim2.new(0, 0, 1, -accentheight)
+	setaccenttext(title, firsthalf, secondhalf)
+
+	local info = createlabel(overlay.surface, "", "textdim")
+	info.Size = UDim2.new(0, 0, 1, -accentheight)
+
+	local function getping()
+		local isfound, ping = pcall(function()
+			return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
+		end)
+		return isfound and ping or 0
+	end
+
+	local function update(fps)
+		local clock = string.lower((string.gsub(os.date("%I:%M %p"), "^0", "")))
+		info.Text = string.format("~ %d fps ~ %d ms ~ %s", fps, getping(), clock)
+
+		local left = edge + title.TextBounds.X + 5
+		info.Position = UDim2.fromOffset(left, accentheight - 1)
+		local width = math.ceil(left + info.TextBounds.X + edge + 4) -- 4 for the borders
+		if width ~= overlay.width then
+			overlay:resize(width, watermarkheight)
+		end
+	end
+
+	local frames, started = 0, os.clock()
+	connect(runservice.RenderStepped, function()
+		frames = frames + 1
+		local passed = os.clock() - started
+		if passed >= 0.5 then
+			update(math.round(frames / passed))
+			frames, started = 0, os.clock()
+		end
+	end)
+
+	update(0)
+	updatevisibility()
+	return overlay
+end
+
+-- a list of the hotkeys that are active right now, overlay:setvisible(false) hides it
+function library:hotkeylist()
+	local viewport = workspace.CurrentCamera.ViewportSize
+	local position = Vector2.new(10, math.floor(viewport.Y * 0.4))
+	local overlay = createoverlay("hotkeys", position, hotkeylistwidth, hotkeylistheader)
+
+	local title = createlabel(overlay.surface, "hotkeys", "text")
+	title.FontFace = library.boldfont
+	title.Position = UDim2.fromOffset(0, accentheight - 1)
+	title.Size = UDim2.new(1, 0, 0, hotkeylistheader - accentheight - 4)
+	title.TextXAlignment = Enum.TextXAlignment.Center
+
+	local clip = createlayer(overlay.surface, "surface", 0, accentheight, 0, 0)
+	clip.BackgroundTransparency = 1
+	clip.ClipsDescendants = true
+
+	local rows = {} -- by hotkey, made the first time it's active
+
+	local function createhotkeyrow(hotkey)
+		local frame = create("Frame", {
+			Name = hotkey.name,
+			BackgroundTransparency = 1,
+			Size = UDim2.new(1, -edge * 2, 0, rowheight),
+			Visible = false,
+			Parent = clip,
+		})
+		local name = createlabel(frame, hotkey.name, "text")
+		local value = createlabel(frame, "", "accent")
+		value.TextXAlignment = Enum.TextXAlignment.Right
+
+		for _, label in { name, value } do
+			label.TextTransparency, label.UIStroke.Transparency = 1, 1
+		end
+		return { frame = frame, name = name, value = value, isshown = false }
+	end
+
+	local function showrow(row, isshown)
+		row.isshown = isshown
+		for _, label in { row.name, row.value } do
+			animate(label, slidetween, { TextTransparency = isshown and 0 or 1 })
+			animate(label.UIStroke, slidetween, { Transparency = isshown and 0.2 or 1 })
+		end
+	end
+
+	local function update()
+		local count = 0
+		for _, hotkey in hotkeys do
+			local row = rows[hotkey]
+			local isshown = hotkey.active and (hotkey.key ~= nil or hotkey.mode == "always")
+
+			if isshown then
+				local y = hotkeylistheader - accentheight - 4 + count * rowheight
+				count = count + 1
+
+				if not row then
+					row = createhotkeyrow(hotkey)
+					rows[hotkey] = row
+				end
+				if not row.isshown then
+					row.frame.Position = UDim2.fromOffset(edge - rowslide, y)
+					row.frame.Visible = true
+					showrow(row, true)
+				end
+				-- the same text style as the top right of the window
+				row.value.Text = hotkey.key and getkeyname(hotkey.key) .. " ~ " .. hotkey.mode or hotkey.mode
+				animate(row.frame, slidetween, { Position = UDim2.fromOffset(edge, y) })
+			elseif row and row.isshown then
+				showrow(row, false)
+				local tween = animate(row.frame, slidetween, {
+					Position = UDim2.fromOffset(edge + rowslide, row.frame.Position.Y.Offset),
+				})
+				tween.Completed:Once(function()
+					row.frame.Visible = row.isshown
+				end)
+			end
+		end
+
+		local height = hotkeylistheader + (count > 0 and count * rowheight + 4 or 0)
+		if height ~= overlay.height then
+			overlay:resize(hotkeylistwidth, height)
+		end
+	end
+
+	hotkeyhooks[#hotkeyhooks + 1] = update
+	update()
+	updatevisibility()
+	return overlay
+end
+
+function library:window(options)
+	options = options or {}
+
+	local size = options.size or Vector2.new(560, 480)
+	local viewport = workspace.CurrentCamera.ViewportSize
+
+	local position = Vector2.new(
+		math.max(math.floor((viewport.X - size.X) / 2), 0),
+		math.max(math.floor((viewport.Y - size.Y) / 2), 0)
+	)
+	local gui, group, frame, surface = createpanel(windoworder, position, size, shinewidth, shineglow, "accent bar")
+
 	local unlockbutton = create("TextButton", {
 		Name = "unlockmouse",
 		BackgroundTransparency = 1,
@@ -2904,17 +3289,6 @@ function library:window(options)
 		Text = "",
 		Parent = frame,
 	})
-
-	local surface = createlayer(createlayer(frame, "border", 1), "surface", 1)
-
-	local bar = create("Frame", {
-		Name = "accent",
-		BackgroundColor3 = "accent",
-		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, accentheight),
-		Parent = surface,
-	})
-	createshine(bar, shinewidth, shineglow, "accent bar")
 
 	-- the second half of the title uses the accent color
 	local firsthalf = options.title or "spectral"
@@ -2935,13 +3309,8 @@ function library:window(options)
 	build.Size = UDim2.new(1, -edge * 2, 0, headerheight)
 	build.TextXAlignment = Enum.TextXAlignment.Right
 
-	local function updatetitles()
-		local format, accent = '%s<font color="#%s">%s</font>', library.theme.accent:ToHex()
-		title.Text = string.format(format, firsthalf, accent, secondhalf)
-		build.Text = string.format(format, "build ~ ", accent, options.build or "developer")
-	end
-	updatetitles()
-	themehooks[#themehooks + 1] = updatetitles
+	setaccenttext(title, firsthalf, secondhalf)
+	setaccenttext(build, "build ~ ", options.build or "developer")
 
 	local panel = createlayer(surface, "border", edge, accentheight + headerheight, edge, edge)
 	local background = createlayer(createlayer(panel, "outline", 1), "surface", 1)
@@ -3007,9 +3376,7 @@ function library:window(options)
 		end
 	end)
 
-	if library.open then
-		window:animateopen(true)
-	end
+	updatevisibility()
 
 	if not library.restoremouse then
 		setupmouse()
@@ -3040,8 +3407,8 @@ function library:toggle(open)
 
 	for _, window in library.windows do
 		closepopup(window)
-		window:animateopen(open)
 	end
+	updatevisibility()
 end
 
 -- turns the moving shine on or off everywhere
@@ -3086,298 +3453,300 @@ function library:settheme(colors)
 	end
 end
 
-local function getthemecolors()
-	local colors = {}
-	for _, color in library.themecolors do
-		colors[color.key] = library.theme[color.key]
-	end
-	return colors
-end
-
-local defaulttheme = getthemecolors()
-
--- the functions below return false and a reason when something goes wrong
--- a name becomes a file name, so it can only have characters that are safe in one
-local function getpath(folder, name)
-	name = string.lower(string.match(name or "", "^%s*(.-)%s*$"))
-	if name == "" then
-		return nil, "type a name first"
-	end
-	if #name > 40 or string.find(name, "[^%w _%-]") then
-		return nil, "use only letters, numbers, spaces, - and _"
-	end
-	return folder .. "/" .. name .. ".json", name
-end
-
-local function savefile(folder, name, data)
-	local path, reason = getpath(folder, name)
-	if not path then
-		return false, reason
+do
+	local function getthemecolors()
+		local colors = {}
+		for _, color in library.themecolors do
+			colors[color.key] = library.theme[color.key]
+		end
+		return colors
 	end
 
-	local issaved = pcall(function()
-		writefile(path, httpservice:JSONEncode(data))
-	end)
-	return issaved, issaved and "saved " .. reason or "could not save " .. reason
-end
+	local defaulttheme = getthemecolors()
 
-local function loadfile(folder, name)
-	local path, reason = getpath(folder, name)
-	if not path then
-		return nil, reason
-	end
-	if not isfile(path) then
-		return nil, reason .. " doesn't exist"
-	end
-
-	local isread, data = pcall(function()
-		return httpservice:JSONDecode(readfile(path))
-	end)
-	if not isread or type(data) ~= "table" then
-		return nil, reason .. " is broken"
-	end
-	return data, "loaded " .. reason
-end
-
-local function deletefile(folder, name)
-	local path, reason = getpath(folder, name)
-	if not path then
-		return false, reason
-	end
-	if not isfile(path) then
-		return false, reason .. " doesn't exist"
+	-- the functions below return false and a reason when something goes wrong
+	-- a name becomes a file name, so it can only have characters that are safe in one
+	local function getpath(folder, name)
+		name = string.lower(string.match(name or "", "^%s*(.-)%s*$"))
+		if name == "" then
+			return nil, "type a name first"
+		end
+		if #name > 40 or string.find(name, "[^%w _%-]") then
+			return nil, "use only letters, numbers, spaces, - and _"
+		end
+		return folder .. "/" .. name .. ".json", name
 	end
 
-	local isdeleted = pcall(delfile, path)
-	return isdeleted, isdeleted and "deleted " .. reason or "could not delete " .. reason
-end
+	local function savefile(folder, name, data)
+		local path, reason = getpath(folder, name)
+		if not path then
+			return false, reason
+		end
 
-local function getnames(folder)
-	local names = {}
-	for _, path in listfiles(folder) do
-		names[#names + 1] = string.match(path, "([^/\\]+)%.json$")
-	end
-	table.sort(names)
-	return names
-end
-
-local noconfigs = "this game has no config folder"
-
--- saves every option's value to the folder of the game you're in
-function library:saveconfig(name)
-	if not configfolder then
-		return false, noconfigs
+		local issaved = pcall(function()
+			writefile(path, httpservice:JSONEncode(data))
+		end)
+		return issaved, issaved and "saved " .. reason or "could not save " .. reason
 	end
 
-	local values = {}
-	for flag, option in library.options do
-		values[flag] = option:getsaved()
-	end
-	return savefile(configfolder, name, values)
-end
+	local function loadfile(folder, name)
+		local path, reason = getpath(folder, name)
+		if not path then
+			return nil, reason
+		end
+		if not isfile(path) then
+			return nil, reason .. " doesn't exist"
+		end
 
--- options that aren't in the config stay how they are
-function library:loadconfig(name)
-	if not configfolder then
-		return false, noconfigs
+		local isread, data = pcall(function()
+			return httpservice:JSONDecode(readfile(path))
+		end)
+		if not isread or type(data) ~= "table" then
+			return nil, reason .. " is broken"
+		end
+		return data, "loaded " .. reason
 	end
 
-	local values, message = loadfile(configfolder, name)
-	if not values then
-		return false, message
+	local function deletefile(folder, name)
+		local path, reason = getpath(folder, name)
+		if not path then
+			return false, reason
+		end
+		if not isfile(path) then
+			return false, reason .. " doesn't exist"
+		end
+
+		local isdeleted = pcall(delfile, path)
+		return isdeleted, isdeleted and "deleted " .. reason or "could not delete " .. reason
 	end
 
-	for flag, option in library.options do
-		if values[flag] ~= nil then
-			local isset, reason = pcall(option.setsaved, option, values[flag])
-			if not isset then
-				warn("could not load " .. flag .. ": " .. tostring(reason))
+	local function getnames(folder)
+		local names = {}
+		for _, path in listfiles(folder) do
+			names[#names + 1] = string.match(path, "([^/\\]+)%.json$")
+		end
+		table.sort(names)
+		return names
+	end
+
+	local noconfigs = "this game has no config folder"
+
+	-- saves every option's value to the folder of the game you're in
+	function library:saveconfig(name)
+		if not configfolder then
+			return false, noconfigs
+		end
+
+		local values = {}
+		for flag, option in library.options do
+			values[flag] = option:getsaved()
+		end
+		return savefile(configfolder, name, values)
+	end
+
+	-- options that aren't in the config stay how they are
+	function library:loadconfig(name)
+		if not configfolder then
+			return false, noconfigs
+		end
+
+		local values, message = loadfile(configfolder, name)
+		if not values then
+			return false, message
+		end
+
+		for flag, option in library.options do
+			if values[flag] ~= nil then
+				local isset, reason = pcall(option.setsaved, option, values[flag])
+				if not isset then
+					warn("could not load " .. flag .. ": " .. tostring(reason))
+				end
 			end
 		end
-	end
-	return true, message
-end
-
-function library:deleteconfig(name)
-	if not configfolder then
-		return false, noconfigs
-	end
-	return deletefile(configfolder, name)
-end
-
-function library:getconfigs()
-	return configfolder and getnames(configfolder) or {}
-end
-
-function library:savetheme(name)
-	if getpath(themefolder, name) == themefolder .. "/default.json" then
-		return false, "default can't be changed"
+		return true, message
 	end
 
-	local values = {}
-	for key, color in getthemecolors() do
-		values[key] = color:ToHex()
-	end
-	return savefile(themefolder, name, values)
-end
-
--- "default" is built in
-function library:loadtheme(name)
-	if getpath(themefolder, name) == themefolder .. "/default.json" then
-		library:settheme(defaulttheme)
-		return true, "loaded default"
-	end
-
-	local values, message = loadfile(themefolder, name)
-	if not values then
-		return false, message
-	end
-
-	local colors = {}
-	for _, color in library.themecolors do
-		local isread, value = pcall(Color3.fromHex, values[color.key])
-		colors[color.key] = isread and value or nil
-	end
-	library:settheme(colors)
-	return true, message
-end
-
-function library:deletetheme(name)
-	if getpath(themefolder, name) == themefolder .. "/default.json" then
-		return false, "default can't be deleted"
-	end
-	return deletefile(themefolder, name)
-end
-
-function library:getthemes()
-	local names = getnames(themefolder)
-	table.insert(names, 1, "default")
-	return names
-end
-
--- a list of saved files with a name field and buttons
--- actions has get, save, load and delete, which work like the functions above
-local function createfilemenu(listsection, managesection, name, actions)
-	managesection.save = false
-	listsection.save = false
-
-	local field, status
-	local list = listsection:list({
-		name = "saved " .. name .. "s",
-		items = actions.get(),
-		rows = actions.rows,
-		callback = function(value)
-			if value then
-				field:set(value)
-			end
-		end,
-	})
-	field = managesection:textfield({ name = "name", placeholder = name .. " name" })
-
-	local todelete -- the name that's deleted when delete is pressed again
-
-	local function refresh()
-		list:setitems(actions.get())
-	end
-
-	local function run(action)
-		return function()
-			todelete = nil
-			-- the box is newer than field.value while someone's still typing
-			local _, message = action(field.box.Text)
-			status:set(message)
-			refresh()
+	function library:deleteconfig(name)
+		if not configfolder then
+			return false, noconfigs
 		end
+		return deletefile(configfolder, name)
 	end
 
-	managesection:button(
-		{ name = "save", callback = run(actions.save) },
-		{ name = "load", callback = run(actions.load) }
-	)
-	managesection:button({
-		name = "delete",
-		callback = function()
-			local text = field.box.Text
-			if text ~= "" and todelete ~= text then
-				todelete = text
-				status:set("press delete again to delete " .. text)
-				return
-			end
-			run(actions.delete)()
-		end,
-	}, {
-		name = "refresh",
-		callback = function()
-			todelete = nil
-			refresh()
-			status:set("refreshed")
-		end,
-	})
-	status = managesection:label(actions.hint)
-end
+	function library:getconfigs()
+		return configfolder and getnames(configfolder) or {}
+	end
 
--- fills a tab or subtab with everything for saving and loading configs
-function tabclass:configmenu()
-	createfilemenu(self:section("configs", "left"), self:section("manage", "right"), "config", {
-		rows = 12,
-		hint = gamename or noconfigs,
-		get = function()
-			return library:getconfigs()
-		end,
-		save = function(name)
-			return library:saveconfig(name)
-		end,
-		load = function(name)
-			return library:loadconfig(name)
-		end,
-		delete = function(name)
-			return library:deleteconfig(name)
-		end,
-	})
-end
+	function library:savetheme(name)
+		if getpath(themefolder, name) == themefolder .. "/default.json" then
+			return false, "default can't be changed"
+		end
 
--- fills a tab or subtab with a picker for every theme color, and saving and loading themes
-function tabclass:thememenu()
-	local colors = self:section("colors", "left")
-	colors.save = false
+		local values = {}
+		for key, color in getthemecolors() do
+			values[key] = color:ToHex()
+		end
+		return savefile(themefolder, name, values)
+	end
 
-	local pickers = {}
-	for _, color in library.themecolors do
-		pickers[color.key] = colors:colorpicker({
-			name = color.name,
-			default = library.theme[color.key],
-			alpha = false,
+	-- "default" is built in
+	function library:loadtheme(name)
+		if getpath(themefolder, name) == themefolder .. "/default.json" then
+			library:settheme(defaulttheme)
+			return true, "loaded default"
+		end
+
+		local values, message = loadfile(themefolder, name)
+		if not values then
+			return false, message
+		end
+
+		local colors = {}
+		for _, color in library.themecolors do
+			local isread, value = pcall(Color3.fromHex, values[color.key])
+			colors[color.key] = isread and value or nil
+		end
+		library:settheme(colors)
+		return true, message
+	end
+
+	function library:deletetheme(name)
+		if getpath(themefolder, name) == themefolder .. "/default.json" then
+			return false, "default can't be deleted"
+		end
+		return deletefile(themefolder, name)
+	end
+
+	function library:getthemes()
+		local names = getnames(themefolder)
+		table.insert(names, 1, "default")
+		return names
+	end
+
+	-- a list of saved files with a name field and buttons
+	-- actions has get, save, load and delete, which work like the functions above
+	local function createfilemenu(listsection, managesection, name, actions)
+		managesection.save = false
+		listsection.save = false
+
+		local field, status
+		local list = listsection:list({
+			name = "saved " .. name .. "s",
+			items = actions.get(),
+			rows = actions.rows,
 			callback = function(value)
-				library:settheme({ [color.key] = value })
+				if value then
+					field:set(value)
+				end
+			end,
+		})
+		field = managesection:textfield({ name = "name", placeholder = name .. " name" })
+
+		local todelete -- the name that's deleted when delete is pressed again
+
+		local function refresh()
+			list:setitems(actions.get())
+		end
+
+		local function run(action)
+			return function()
+				todelete = nil
+				-- the box is newer than field.value while someone's still typing
+				local _, message = action(field.box.Text)
+				status:set(message)
+				refresh()
+			end
+		end
+
+		managesection:button(
+			{ name = "save", callback = run(actions.save) },
+			{ name = "load", callback = run(actions.load) }
+		)
+		managesection:button({
+			name = "delete",
+			callback = function()
+				local text = field.box.Text
+				if text ~= "" and todelete ~= text then
+					todelete = text
+					status:set("press delete again to delete " .. text)
+					return
+				end
+				run(actions.delete)()
+			end,
+		}, {
+			name = "refresh",
+			callback = function()
+				todelete = nil
+				refresh()
+				status:set("refreshed")
+			end,
+		})
+		status = managesection:label(actions.hint)
+	end
+
+	-- fills a tab or subtab with everything for saving and loading configs
+	function tabclass:configmenu()
+		createfilemenu(self:section("configs", "left"), self:section("manage", "right"), "config", {
+			rows = 12,
+			hint = gamename or noconfigs,
+			get = function()
+				return library:getconfigs()
+			end,
+			save = function(name)
+				return library:saveconfig(name)
+			end,
+			load = function(name)
+				return library:loadconfig(name)
+			end,
+			delete = function(name)
+				return library:deleteconfig(name)
 			end,
 		})
 	end
 
-	-- shows the new colors after a theme is loaded, the one being picked already matches
-	themehooks[#themehooks + 1] = function()
-		for key, picker in pickers do
-			if picker.color:ToHex() ~= library.theme[key]:ToHex() then
-				picker:set(library.theme[key])
+	-- fills a tab or subtab with a picker for every theme color, and saving and loading themes
+	function tabclass:thememenu()
+		local colors = self:section("colors", "left")
+		colors.save = false
+
+		local pickers = {}
+		for _, color in library.themecolors do
+			pickers[color.key] = colors:colorpicker({
+				name = color.name,
+				default = library.theme[color.key],
+				alpha = false,
+				callback = function(value)
+					library:settheme({ [color.key] = value })
+				end,
+			})
+		end
+
+		-- shows the new colors after a theme is loaded, the one being picked already matches
+		themehooks[#themehooks + 1] = function()
+			for key, picker in pickers do
+				if picker.color:ToHex() ~= library.theme[key]:ToHex() then
+					picker:set(library.theme[key])
+				end
 			end
 		end
-	end
 
-	createfilemenu(self:section("themes", "right"), self:section("manage", "right"), "theme", {
-		rows = 5,
-		hint = "saved for every game",
-		get = function()
-			return library:getthemes()
-		end,
-		save = function(name)
-			return library:savetheme(name)
-		end,
-		load = function(name)
-			return library:loadtheme(name)
-		end,
-		delete = function(name)
-			return library:deletetheme(name)
-		end,
-	})
+		createfilemenu(self:section("themes", "right"), self:section("manage", "right"), "theme", {
+			rows = 5,
+			hint = "saved for every game",
+			get = function()
+				return library:getthemes()
+			end,
+			save = function(name)
+				return library:savetheme(name)
+			end,
+			load = function(name)
+				return library:loadtheme(name)
+			end,
+			delete = function(name)
+				return library:deletetheme(name)
+			end,
+		})
+	end
 end
 
 function library:unload()
@@ -3401,11 +3770,13 @@ function library:unload()
 	table.clear(library.connections)
 	table.clear(library.guis)
 	table.clear(library.windows)
+	table.clear(library.overlays)
 	table.clear(library.shines)
 	table.clear(library.options)
 	table.clear(hotkeys)
 	table.clear(painted)
 	table.clear(themehooks)
+	table.clear(hotkeyhooks)
 
 	if env.library == library then
 		env.library = nil
