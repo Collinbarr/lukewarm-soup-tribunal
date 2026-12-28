@@ -35,6 +35,11 @@ every option is made with a table that has a `name`, and most take a `default` a
 | `option:setvisible(false)` | hides it without changing its value |
 | `library:getoption("combat/main/enabled")` | finds an option by its tab, subtab, section and name |
 
+every option and button also takes these:
+
+- `tooltip = "what it does"` shows a short text when the mouse rests on it. the search looks through it too
+- `risky = true` gives it a warning color, and its tooltip says it can get you banned
+
 the default doesn't run the callback. give an option `save = false` to leave it out of configs.
 
 ## everything there is
@@ -71,7 +76,10 @@ the default doesn't run the callback. give an option `save = false` to leave it 
 - `label:colorpicker({ name, default, alpha, callback })` adds swatches to a label's row, like on a toggle
 - `toggle:settings({ width })` can hold every option except hotkeys, also more settings, and scrolls when it's too tall
 - `library:onunload(callback)` runs a function when the library is unloaded
-- right control shows or hides the ui, change it with `library.togglekey`
+- the box in the title bar searches every option, control and f opens it. picking a result opens its page, scrolls to it and lights it up. `library:window({ search = false })` leaves it out
+- right control shows or hides the ui, change it with `library.togglekey` before making the window. people can pick their own key in the ui settings
+- `section:hotkey({ name, default, keyonly = true, callback })` only picks a key, the callback gets it
+- the first time someone uses the library a message shows the menu key and where configs are. `library:window({ welcome = "text" })` changes it and `welcome = false` turns it off
 - `library:toggle()` does the same from a script
 - `library:setlocked(true)` locks everything in place, so nothing can be moved or resized by accident
 - on phones and tablets the window is horizontal and its size is a part of the screen instead of `size`, so it fits any display and changes when the phone is turned. the tabs beside the title can be swiped. resizing it there is saved apart from the size on a computer. `minsize` and `maxsize` still count
@@ -79,7 +87,7 @@ the default doesn't run the callback. give an option `save = false` to leave it 
 - `library:setshine(false)` turns off the moving shine, `library:setshineparts({ "accent bar", "title", "groupboxes", "overlays", "notifications" })` chooses what has it
 - `library:watermark({ title, accenttitle, build })` shows the title, build, fps, ping and time, `library:hotkeylist()` shows the hotkeys that are active. both stay on the screen when the ui is closed and can be dragged while it's open, configs save where they are
 - both overlays have `:setvisible(false)`, `:setopacity(50)` and `:setparts({ "title", "fps" })`. the parts are `title`, `build`, `fps`, `ping` and `time` for the watermark, and `key`, `mode` and `inactive` for the hotkeys, which also shows the ones that are off
-- `library:notify({ title, text, duration })` shows a message in the bottom right corner, also while the ui is closed. the newest is at the bottom and pushes the others up, the bar on top shrinks back as time runs out. `duration` is 5 seconds by default and `math.huge` keeps it until it's closed. `notification:close()` closes it, and so does a click while the ui is open. `notification:set("text")` changes the text
+- `library:notify({ title, text, duration })` shows a message, also while the ui is closed. `library:setnotificationspot("top left")` picks the corner, `library.notificationspots` lists them. the newest is in the corner and pushes the others away, the bar on top shrinks back as time runs out. `duration` is `library.notificationtime` by default, 5 seconds, and `math.huge` keeps it until it's closed. `notification:close()` closes it, and so does a click while the ui is open. `notification:set("text")` changes the text
 - fps is limited to the maximum frame rate in roblox's settings, executors usually ignore it
 - everything hides while roblox's escape menu is open
 - `library:unload()` removes everything

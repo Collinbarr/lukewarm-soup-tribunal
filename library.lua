@@ -37,11 +37,17 @@ local library = {
 	grips = {}, -- the corners that resize things
 	scrolls = {}, -- the pages that can scroll
 	options = {}, -- every option that's saved in configs, by where it is in the ui
+	entries = {}, -- every option and button, for the search and tooltips
+	riskylabels = {}, -- the names of options with risky = true, they have a color of their own
+	notificationspots = { "bottom right", "bottom left", "top right", "top left" },
+	notificationspot = "bottom right", -- change it with setnotificationspot
+	notificationtime = 5, -- how many seconds they stay
 	theme = {
 		-- the colors of the default preset are added below
 		shine = Color3.fromRGB(255, 255, 255),
 		checkerlight = Color3.fromRGB(112, 113, 117),
 		checkerdark = Color3.fromRGB(66, 67, 70),
+		risky = Color3.fromRGB(240, 150, 60),
 	},
 	-- the colors a theme can change, in the order the theme tab shows them, the rest are mixed from these
 	themecolors = {
@@ -369,6 +375,7 @@ local function mixcolors()
 	local islight = isbright(theme.section)
 
 	theme.glow = theme.accent:Lerp(white, 0.35)
+	theme.riskydim = theme.risky:Lerp(theme.section, 0.35)
 	theme.raised = theme.surface:Lerp(white, islight and 0.6 or 0.07) -- buttons and the selected tab
 	theme.rowdark = theme.section:Lerp(black, islight and 0.06 or 0.18) -- the rows of lists and dropdowns take turns
 	theme.rowlight = theme.section:Lerp(white, 0.03)
@@ -865,6 +872,9 @@ local function animate(instance, info, properties)
 end
 
 local function fadetext(label, color)
+	if library.riskylabels[label] then
+		color = color == "textdim" and "riskydim" or "risky"
+	end
 	paint(label, "TextColor3", color, hovertween)
 end
 
@@ -1050,6 +1060,9 @@ local function layoutpopup(popup)
 	if popup.isdropdown then
 		width = popup.width or button.AbsoluteSize.X
 		x = corner.X + button.AbsoluteSize.X - width
+		if popup.iscentered then
+			x = corner.X + math.floor((button.AbsoluteSize.X - width) / 2)
+		end
 		y = corner.Y + button.AbsoluteSize.Y + 2
 		if y + height > limit.Y then
 			y = corner.Y - 2 - height
@@ -2713,6 +2726,17 @@ function hotkeyclass:set(key, mode)
 		error('hotkey mode must be "hold", "toggle" or "always"', 2)
 	end
 
+	if self.keyonly then
+		if key then
+			self.key = key
+			updatehotkey(self)
+			if self.callback then
+				task.spawn(self.callback, key)
+			end
+		end
+		return
+	end
+
 	local isnewmode = mode ~= nil and mode ~= self.mode
 	if key ~= nil then
 		self.key = key or nil
@@ -2769,7 +2793,12 @@ local function bindkey(hotkey, key)
 		end
 		listening = nil
 
-		if key == Enum.KeyCode.Backspace then
+		if hotkey.keyonly then
+			local iskey = key and key.EnumType == Enum.KeyCode
+			if iskey and key ~= Enum.KeyCode.Backspace and key ~= Enum.KeyCode.Escape then
+				hotkey:set(key)
+			end
+		elseif key == Enum.KeyCode.Backspace then
 			hotkey:set(false)
 		elseif key and key ~= Enum.KeyCode.Escape and key ~= library.togglekey then
 			hotkey:set(key)
@@ -2789,7 +2818,8 @@ connect(userinputservice.InputBegan, function(input, isused)
 
 	-- clicks on guis don't count, and neither does typing
 	local ismouse = input.UserInputType ~= Enum.UserInputType.Keyboard
-	if not key or library.ismenuopen or (ismouse and isused) or userinputservice:GetFocusedTextBox() then
+	local issearch = library.issearchkey and library.issearchkey(input)
+	if not key or issearch or library.ismenuopen or (ismouse and isused) or userinputservice:GetFocusedTextBox() then
 		return
 	end
 
@@ -2866,6 +2896,7 @@ local function createhotkey(section, area, options, link)
 		active = toggle ~= nil and toggle.value,
 		hovered = false,
 		toggle = toggle,
+		keyonly = options.keyonly == true,
 		label = link.label,
 		border = border,
 		surface = surface,
@@ -2876,7 +2907,7 @@ local function createhotkey(section, area, options, link)
 	hotkey.menu, hotkey.menuchoice = createmenu(window, area, hotkeymodes, function()
 		updatehotkey(hotkey)
 	end, function()
-		return listening == nil -- the right button is being picked as the key
+		return listening == nil and not hotkey.keyonly -- the right button is being picked as the key
 	end)
 
 	makepressable(window, area, function(ishovered)
@@ -2894,7 +2925,9 @@ local function createhotkey(section, area, options, link)
 		end)
 	end)
 
-	hotkeys[#hotkeys + 1] = hotkey
+	if not hotkey.keyonly then
+		hotkeys[#hotkeys + 1] = hotkey
+	end
 	hotkey:set(options.default, hotkey.mode)
 	resize()
 
@@ -2920,6 +2953,7 @@ end)
 
 -- a key that turns something on and off, press it to pick a key and right click it to pick a mode
 -- options are name, default, mode and callback, which gets if the hotkey is active
+-- with keyonly = true it only picks a key, and the callback gets that key when it changes
 function sectionclass:hotkey(options)
 	if self.ispopup then
 		error("a hotkey can't be inside a settings popup", 2)
@@ -3242,12 +3276,12 @@ end
 function sectionclass:button(...)
 	local buttons = { ... }
 	if #buttons == 0 or #buttons > maxbuttons then
-		error("a row holds 1 to " .. maxbuttons .. " buttons", 2)
+		error("a row holds 1 to " .. maxbuttons .. " buttons", 3)
 	end
 
 	for _, options in buttons do
 		if type(options) ~= "table" or type(options.name) ~= "string" then
-			error('section:button needs a table with a name for each button, like { name = "button" }', 2)
+			error('section:button needs a table with a name for each button, like { name = "button" }', 3)
 		end
 	end
 
@@ -5082,6 +5116,141 @@ do
 		{ "toggle", "slider", "rangeslider", "dropdown", "list", "textfield", "hotkey", "colorpicker", "curve", "code" }
 	local plainkinds = { "label", "image", "graph", "shader" } -- these don't have a callback
 
+	-- tooltips, they show when the mouse rests on an option that has one
+	local tipdelay, tipwidth = 0.4, 230
+	local tipentries = {}
+	local hovered, tip, tiplabel
+
+	local function hidetip()
+		hovered = nil
+		if tip then
+			tip.Visible = false
+		end
+	end
+	library.hidetooltip = hidetip
+
+	local function clean(text)
+		return (string.gsub(text, "[<>&]", { ["<"] = "&lt;", [">"] = "&gt;", ["&"] = "&amp;" }))
+	end
+
+	local function showtip(entry)
+		if not tip or not tip.Parent then
+			tip = create("Frame", {
+				Name = "tooltip",
+				BackgroundColor3 = "outline",
+				BorderSizePixel = 0,
+				ClipsDescendants = true,
+				Visible = false,
+				Parent = creategui(windoworder + 2),
+			})
+			createlayer(createlayer(tip, "border", 1), "section", 1)
+			tiplabel = createlabel(tip, "", "text")
+			tiplabel.Position = UDim2.fromOffset(8, 5)
+			tiplabel.RichText = true
+			tiplabel.Size = UDim2.fromOffset(tipwidth, 400) -- tall enough to measure all of the text
+			tiplabel.TextWrapped = true
+			tiplabel.TextYAlignment = Enum.TextYAlignment.Top
+			tiplabel.ZIndex = 2
+		end
+
+		local lines = {}
+		if entry.isrisky then
+			local color = library.theme.risky:ToHex()
+			lines[1] = '<font color="#' .. color .. '">risky, this can get you banned</font>'
+		end
+		lines[#lines + 1] = entry.tooltip and clean(entry.tooltip)
+		tiplabel.Text = table.concat(lines, "\n")
+
+		local width, height = math.ceil(tiplabel.TextBounds.X) + 16, math.ceil(tiplabel.TextBounds.Y) + 12
+		local mouse, screen = userinputservice:GetMouseLocation(), tip.Parent.AbsoluteSize
+		local x, y = math.min(mouse.X + 14, screen.X - width - 4), mouse.Y + 18
+		if y + height > screen.Y - 4 then
+			y = mouse.Y - height - 8
+		end
+		tip.Position = UDim2.fromOffset(math.round(x), math.round(y))
+		tip.Size = UDim2.fromOffset(width, 0)
+		tip.Visible = true
+		animate(tip, slidetween, { Size = UDim2.fromOffset(width, height) })
+	end
+
+	local function findtip(position)
+		if not library.open or library.ismenuopen or library.ismobile then
+			return nil
+		end
+		for index = #tipentries, 1, -1 do
+			local entry = tipentries[index]
+			local frame, window = entry.frame, entry.section.window
+			if not frame.Parent then
+				table.remove(tipentries, index) -- its extension was unloaded
+			elseif isinside(frame, position) and isshown(frame, window.frame) then
+				-- it could be scrolled out of view
+				local scroll = frame:FindFirstAncestorOfClass("ScrollingFrame")
+				if (not scroll or isinside(scroll, position)) and not iscovered(window, frame, position) then
+					return entry
+				end
+			end
+		end
+		return nil
+	end
+
+	connect(userinputservice.InputChanged, function(input)
+		if input.UserInputType == Enum.UserInputType.MouseWheel then
+			hidetip()
+		elseif input.UserInputType == Enum.UserInputType.MouseMovement then
+			local entry = findtip(input.Position)
+			if entry == hovered then
+				return
+			end
+			hidetip()
+			hovered = entry
+			if entry then
+				task.delay(tipdelay, function()
+					if hovered == entry and library.open and not (tip and tip.Visible) then
+						showtip(entry)
+					end
+				end)
+			end
+		end
+	end)
+	connect(userinputservice.InputBegan, function(input)
+		if tip and tip.Visible and ispressed(input) then
+			tip.Visible = false -- stays away until another one is hovered
+		end
+	end)
+
+	-- remembers an option for the search, and gives it its tooltip and risky color
+	local function addentry(section, option, options, frame, label)
+		local entry = {
+			option = option,
+			name = options.name,
+			section = section,
+			frame = frame,
+			tooltip = options.tooltip,
+			isrisky = options.risky == true,
+		}
+		library.entries[#library.entries + 1] = entry
+		if entry.tooltip or entry.isrisky then
+			tipentries[#tipentries + 1] = entry
+		end
+		if entry.isrisky and label then
+			library.riskylabels[label] = true
+			label.Destroying:Once(function()
+				library.riskylabels[label] = nil
+			end)
+			fadetext(label, painted[label].TextColor3.color)
+		end
+	end
+
+	local addbuttons = sectionclass.button
+	function sectionclass:button(...)
+		local buttons = { addbuttons(self, ...) }
+		for index, options in { ... } do
+			local button = buttons[index]
+			addentry(self, button, options, button.frame, button.label)
+		end
+		return table.unpack(buttons)
+	end
+
 	for _, list in { kinds, plainkinds } do
 		for _, kind in list do
 			local add = sectionclass[kind]
@@ -5097,6 +5266,8 @@ do
 				option.setvisible = setvisible
 				if list == kinds then
 					option.onchange = onchange
+					local frame = option.sectionrow.frame
+					addentry(section, option, options, frame, option.label or frame:FindFirstChild("label", true))
 				end
 				return option
 			end
@@ -5293,6 +5464,7 @@ function toggleclass:settings(options)
 		height = 0,
 		rows = {},
 		popup = popup,
+		owner = self, -- the toggle it belongs to
 		ispopup = true,
 	}, sectionclass)
 
@@ -5747,6 +5919,7 @@ do
 			path = self.owner.name .. "/" .. path
 		end
 		local section = createsection(self.window, self.columns[side], name, path)
+		section.tab = self
 		if self.style then
 			self.style:addline(section.frame.accent)
 		end
@@ -5874,6 +6047,7 @@ end
 
 -- shows or hides everything that should be
 local function updatevisibility()
+	library.hidetooltip()
 	for _, window in library.windows do
 		window.gui.Enabled = library.open and not library.ismenuopen
 	end
@@ -6448,7 +6622,6 @@ do
 	local notificationwidth = 260
 	local notificationmargin = 16 -- space to the corner of the screen
 	local notificationgap = 8
-	local notificationtime = 5
 	local maxnotifications = 6 -- the oldest one leaves when there are more
 	local hiddenx = notificationwidth + shadowsize -- far enough to the right that its shadow is off the screen too
 	local notifications = library.notifications
@@ -6456,7 +6629,7 @@ do
 	local notificationclass = {}
 	notificationclass.__index = notificationclass
 
-	-- the newest is in the corner and the older ones are stacked on top of it
+	-- the newest is in the corner and the older ones move away from it
 	local function layoutnotifications()
 		local y = notificationmargin
 		for index = #notifications, 1, -1 do
@@ -6482,8 +6655,26 @@ do
 	end
 
 	local function placenotification(notification)
+		local spot = library.notificationspot
+		local isleft, istop = string.find(spot, "left") ~= nil, string.find(spot, "top") ~= nil
+		local x, y = notificationmargin - math.round(notification.x.value), math.round(notification.y.value)
+		if istop then
+			y = y + guiservice:GetGuiInset().Y -- below roblox's buttons
+		end
+		notification.frame.AnchorPoint = Vector2.new(isleft and 0 or 1, istop and 0 or 1)
 		notification.frame.Position =
-			UDim2.new(1, math.round(notification.x.value) - notificationmargin, 1, -math.round(notification.y.value))
+			UDim2.new(isleft and 0 or 1, isleft and x or -x, istop and 0 or 1, istop and y or -y)
+	end
+
+	-- the corner they show in, one of library.notificationspots
+	function library:setnotificationspot(spot)
+		if not table.find(library.notificationspots, spot) then
+			error("there is no notification spot called " .. tostring(spot), 2)
+		end
+		library.notificationspot = spot
+		for _, notification in notifications do
+			placenotification(notification)
+		end
 	end
 
 	-- slides it out, the ones above it move down
@@ -6542,21 +6733,20 @@ do
 		end
 	end)
 
-	-- shows a message in the bottom right corner, also while the ui is closed
+	-- shows a message in a corner, also while the ui is closed
 	-- options are title, text and duration in seconds, click it while the ui is open to close it early
 	function library:notify(options)
 		if not library.notificationgui then
 			library.notificationgui = creategui(windoworder + 1)
 		end
 
-		local duration = options.duration or notificationtime
+		local duration = options.duration or library.notificationtime
 		local frame, surface, bar = createpanelframe(
 			library.notificationgui,
 			Vector2.zero,
 			Vector2.new(notificationwidth, 0)
 		)
 		frame.Name = "notification"
-		frame.AnchorPoint = Vector2.one
 
 		local title = createlabel(surface, options.title or "spectral", "text")
 		title.FontFace = library.boldfont
@@ -6778,7 +6968,332 @@ do
 	end
 end
 
--- options are title, accenttitle, build, size, minsize, maxsize, resizable, horizontal and mobile
+-- the search in the title bar, it finds options on every page and shows where they are
+do
+	local boxheight, boxwidth, minwidth = 18, 180, 60
+	local resultwidth, maxresults = 300, 8
+
+	-- where an option is: its tab, the settings popups it's in, what to light up and the row on the page
+	local function locate(entry)
+		local section, popups = entry.section, {}
+		local target, row = entry.frame, entry.frame
+		while not section.tab do
+			local toggle = section.parent or section.owner
+			if not toggle then
+				return nil -- the editor's buttons aren't on a page
+			end
+			if section.popup then
+				table.insert(popups, 1, section.popup)
+				row = toggle.holder
+			elseif not (section.always or toggle.value) then
+				-- it's folded away, so its toggle is shown instead
+				table.clear(popups)
+				target, row = toggle.holder, toggle.holder
+			end
+			section = toggle.section
+		end
+		return section.tab, popups, target, row
+	end
+
+	-- opens the page of an option, scrolls to it and lights it up
+	local function reveal(entry)
+		local tab, popups, target, row = locate(entry)
+		if not tab then
+			return
+		end
+		if tab.owner ~= tab.window then
+			tab.owner:select()
+		end
+		tab:select()
+		task.wait(0.05) -- the page has to be placed first
+
+		local scroll = row:FindFirstAncestorOfClass("ScrollingFrame")
+		if scroll then
+			local y = row.AbsolutePosition.Y - scroll.AbsolutePosition.Y + scroll.CanvasPosition.Y
+			local limit = math.max(scroll.AbsoluteCanvasSize.Y - scroll.AbsoluteWindowSize.Y, 0)
+			local goal = math.clamp(y - scroll.AbsoluteWindowSize.Y / 2, 0, limit)
+			scroll.CanvasPosition = Vector2.new(0, math.round(goal))
+			task.wait(0.05) -- scrolling closes popups
+		end
+		for _, popup in popups do
+			if popup.button.Parent and not ispopupopen(popup) then
+				openpopup(popup)
+			end
+			task.wait(0.05)
+		end
+		if not target.Parent then
+			return
+		end
+
+		local light = create("Frame", {
+			Name = "light",
+			BackgroundColor3 = "accent",
+			BackgroundTransparency = 0.5,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(-4, 0),
+			Size = UDim2.new(1, 8, 1, 0),
+			ZIndex = 10,
+			Parent = target,
+		})
+		local tween = animate(light, TweenInfo.new(1.6, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+			BackgroundTransparency = 1,
+		})
+		tween.Completed:Once(function()
+			painted[light], library.scopes[light] = nil, nil
+			light:Destroy()
+		end)
+	end
+
+	-- the options that have every word in their name or place, the best ones first
+	local function find(window, text)
+		local words, results = {}, {}
+		for word in string.gmatch(string.lower(text), "%S+") do
+			words[#words + 1] = word
+		end
+		for index = #library.entries, 1, -1 do
+			if not library.entries[index].frame.Parent then
+				table.remove(library.entries, index) -- its extension was unloaded
+			end
+		end
+
+		for index, entry in library.entries do
+			local name = string.lower(entry.name)
+			local place = string.lower(entry.section.path .. "/" .. entry.name .. "/" .. (entry.tooltip or ""))
+			local score = 0
+			for _, word in words do
+				local start = string.find(name, word, 1, true)
+				if start then
+					score = score + (start == 1 and 3 or 2)
+				elseif not string.find(place, word, 1, true) then
+					score = -math.huge
+				end
+			end
+			if score >= 0 and entry.section.window == window and not entry.option.sectionrow.ishidden then
+				local tab = locate(entry)
+				if tab then
+					results[#results + 1] = { entry = entry, tab = tab, score = score, index = index }
+				end
+			end
+		end
+		table.sort(results, function(first, second)
+			if first.score ~= second.score then
+				return first.score > second.score
+			end
+			return first.index < second.index
+		end)
+		return results
+	end
+
+	-- control and f, it doesn't use hotkeys that are on f
+	function library.issearchkey(input)
+		return input.KeyCode == Enum.KeyCode.F
+			and library.open
+			and library.windows[1] ~= nil
+			and library.windows[1].searchbox ~= nil
+			and (
+				userinputservice:IsKeyDown(Enum.KeyCode.LeftControl)
+				or userinputservice:IsKeyDown(Enum.KeyCode.RightControl)
+			)
+	end
+
+	function windowclass:addsearch(surface, title, build, header)
+		local window = self
+		local frame = create("Frame", {
+			Name = "search",
+			Active = true,
+			BackgroundColor3 = "outline",
+			BorderSizePixel = 0,
+			Parent = surface,
+		})
+		local border = createlayer(frame, "border", 1)
+		local control = createlayer(border, "control", 1)
+		addshade(control)
+		local box = create("TextBox", {
+			Name = "text",
+			BackgroundTransparency = 1,
+			ClearTextOnFocus = false,
+			FontFace = library.font,
+			Size = UDim2.fromScale(1, 1),
+			Text = "",
+			TextSize = textsize,
+			TextTransparency = 1,
+		})
+		local focuscaret, getindex = createtyping(control, box, "search")
+		local cover = create("Frame", {
+			Name = "cover",
+			Active = true,
+			BackgroundTransparency = 1,
+			Size = UDim2.fromScale(1, 1),
+			ZIndex = 5,
+			Parent = frame,
+		})
+		self.searchbox = box
+
+		-- between the title and the build, or beside the tabs of a horizontal window
+		local function layout()
+			local space = surface.AbsoluteSize.X
+			local y = accentheight + math.floor((header - boxheight) / 2) + 1
+			if self.ishorizontal then
+				frame.Visible = space >= 420
+				frame.Position = UDim2.new(1, -edge - 90, 0, y)
+				frame.Size = UDim2.fromOffset(90, boxheight)
+				return
+			end
+			local left = edge + math.ceil(title.TextBounds.X) + 12
+			local right = space - edge - math.ceil(build.TextBounds.X) - 12
+			local width = math.min(right - left, boxwidth)
+			frame.Visible = width >= minwidth
+			local x = math.clamp(math.floor((space - width) / 2), left, math.max(right - width, left))
+			frame.Position = UDim2.fromOffset(x, y)
+			frame.Size = UDim2.fromOffset(width, boxheight)
+		end
+		library.onbounds(title, layout)
+		library.onbounds(build, layout)
+		connect(surface:GetPropertyChangedSignal("AbsoluteSize"), layout)
+		layout()
+
+		local ishovered, isfocused = false, false
+		local function light()
+			paint(border, "BackgroundColor3", (ishovered or isfocused) and "accent" or "border", hovertween)
+		end
+
+		local popup = createemptypopup(self, frame, 0, function() end)
+		popup.isdropdown = true
+		popup.iscentered = true
+		popup.width = resultwidth
+		local holder = createholder(popup)
+		local rows, results, selected = {}, {}, 1
+
+		local function updaterows()
+			for index, row in rows do
+				local isselected = index == selected and #results > 0
+				paint(row.frame, "BackgroundColor3", isselected and "rowselected" or "section", hovertween)
+				local result = results[index]
+				if result then
+					library.riskylabels[row.name] = result.entry.isrisky or nil
+				end
+				fadetext(row.name, isselected and "accent" or "text")
+			end
+		end
+
+		local function pick(index)
+			local result = results[index]
+			if not result then
+				return
+			end
+			box.Text = ""
+			box:ReleaseFocus()
+			closepopup(self)
+			task.spawn(reveal, result.entry)
+		end
+
+		for index = 1, maxresults do
+			local rowframe = create("Frame", {
+				Name = "result",
+				Active = true,
+				BackgroundColor3 = "section",
+				BorderSizePixel = 0,
+				Position = UDim2.fromOffset(0, (index - 1) * rowheight),
+				Size = UDim2.new(1, 0, 0, rowheight),
+				Parent = holder,
+			})
+			local name = createlabel(rowframe, "", "text")
+			name.Position = UDim2.fromOffset(fieldpadding, -1)
+			name.Size = UDim2.new(0.42, -fieldpadding, 1, 0)
+			name.TextTruncate = Enum.TextTruncate.AtEnd
+			local place = createlabel(rowframe, "", "textdim")
+			place.Position = UDim2.new(0.42, 4, 0, -1)
+			place.Size = UDim2.new(0.58, -4 - fieldpadding, 1, 0)
+			place.TextTruncate = Enum.TextTruncate.AtEnd
+			place.TextXAlignment = Enum.TextXAlignment.Right
+			rows[index] = { frame = rowframe, name = name, place = place }
+
+			listenpress(self, rowframe, function(isover)
+				if isover and results[index] then
+					selected = index
+					updaterows()
+				end
+			end, function()
+				pick(index)
+			end)
+		end
+
+		local function update()
+			if not string.find(box.Text, "%S") then
+				if ispopupopen(popup) then
+					closepopup(self, popup.below)
+				end
+				return
+			end
+
+			results, selected = find(self, box.Text), 1
+			for index, row in rows do
+				local result = results[index]
+				row.frame.Visible = result ~= nil or (index == 1 and #results == 0)
+				if result then
+					local tab = result.tab
+					row.name.Text = result.entry.name
+					row.place.Text = tab.owner == self and tab.name or tab.owner.name .. " > " .. tab.name
+				elseif index == 1 then
+					row.name.Text, row.place.Text = "nothing found", ""
+				end
+			end
+			updaterows()
+
+			local count = math.clamp(#results, 1, maxresults)
+			popup.content.Size = UDim2.new(1, 0, 0, count * rowheight + 4)
+			if ispopupopen(popup) then
+				layoutpopup(popup)
+			else
+				openpopup(popup)
+			end
+		end
+
+		sectionclass.makeselectable({ window = self }, cover, box, getindex, function(isover)
+			ishovered = isover
+			light()
+		end)
+		connect(box.Focused, function()
+			isfocused = true
+			light()
+			focuscaret(true)
+			update()
+		end)
+		connect(box.FocusLost, function(isenter)
+			isfocused = false
+			light()
+			focuscaret(false)
+			if isenter then
+				pick(selected)
+			end
+		end)
+		connect(box:GetPropertyChangedSignal("Text"), function()
+			if isfocused then
+				update()
+			end
+		end)
+
+		connect(userinputservice.InputBegan, function(input)
+			if box:IsFocused() then
+				local count = math.min(#results, maxresults)
+				local step = input.KeyCode == Enum.KeyCode.Down and 1 or input.KeyCode == Enum.KeyCode.Up and -1
+				if step and count > 0 then
+					selected = (selected - 1 + step) % count + 1
+					updaterows()
+				end
+			elseif window == library.windows[1] and frame.Visible and library.issearchkey(input) then
+				if not listening and not userinputservice:GetFocusedTextBox() then
+					task.wait() -- so the f isn't typed in it
+					box:CaptureFocus()
+				end
+			end
+		end)
+		return frame
+	end
+end
+
+-- options are title, accenttitle, build, size, minsize, maxsize, resizable, horizontal, mobile, search and welcome
+-- search = false leaves the search out, welcome is the text of the first message or false for none
 -- a horizontal window has its tabs beside the title instead of in a sidebar, phones and tablets use that
 function library:window(options)
 	options = options or {}
@@ -6896,14 +7411,19 @@ function library:window(options)
 	}, windowclass)
 	library.windows[#library.windows + 1] = window
 
+	if options.search ~= false then
+		window:addsearch(surface, title, build, header)
+	end
 	local tabarea = createtabarea(window, ishorizontal and surface or background)
 	if ishorizontal then
 		local function layout()
 			local left = edge + math.ceil(title.TextBounds.X) + edge
 			tabarea.Position = UDim2.fromOffset(left, accentheight + 2)
-			tabarea.Size = UDim2.new(1, -left - edge, 0, header - 4)
+			local search = window.searchbox and surface.AbsoluteSize.X >= 420 and 90 + edge or 0
+			tabarea.Size = UDim2.new(1, -left - edge - search, 0, header - 4)
 		end
 		library.onbounds(title, layout)
+		connect(surface:GetPropertyChangedSignal("AbsoluteSize"), layout)
 		layout()
 	else
 		tabarea.Position = UDim2.fromOffset(contentpadding, contentpadding)
@@ -6958,6 +7478,27 @@ function library:window(options)
 
 	if not library.extensiontab then
 		window:addbuiltin()
+	end
+
+	-- a message the very first time, after the script and its config had time to change the key
+	local welcomefile = mainfolder .. "/welcomed.txt"
+	if options.welcome ~= false and #library.windows == 1 and not isfile(welcomefile) then
+		task.delay(1, function()
+			if library.windows[1] ~= window then
+				return -- it was unloaded already
+			end
+			local key = string.lower((string.gsub(library.togglekey.Name, "(%l)(%u)", "%1 %2")))
+			local text = "press " .. key .. " to show or hide the menu. control + f searches every option. "
+			if library.ismobile then
+				text = "the hide button shows or hides the menu. "
+			end
+			library:notify({
+				title = "welcome to " .. firsthalf .. secondhalf,
+				text = options.welcome or text .. "save your settings in the configs tab.",
+				duration = 15,
+			})
+			pcall(writefile, welcomefile, "delete this file to see the welcome message again")
+		end)
 	end
 	return window
 end
@@ -7564,6 +8105,45 @@ do
 			pickers[#pickers + 1] = picture
 		end
 
+		if not names.menu then
+			local menu = add("menu")
+			if not library.ismobile then
+				menu:hotkey({
+					name = "menu key",
+					keyonly = true,
+					default = library.togglekey,
+					tooltip = "shows or hides the menu, press the box and then a key",
+					callback = function(key)
+						if library.isloading and key ~= library.togglekey then
+							local name = getkeyname(key)
+							library:notify({ title = "menu key", text = "this config changed it to " .. name })
+						end
+						library.togglekey = key
+					end,
+				})
+			end
+			menu:dropdown({
+				name = "notifications",
+				items = library.notificationspots,
+				default = library.notificationspot,
+				callback = function(spot)
+					library:setnotificationspot(spot)
+					if not library.isloading then
+						library:notify({ title = "notifications", text = "they show here now", duration = 3 })
+					end
+				end,
+			})
+			menu:slider({
+				name = "notification time",
+				min = 1,
+				max = 15,
+				default = library.notificationtime,
+				suffix = "s",
+				callback = function(seconds)
+					library.notificationtime = seconds
+				end,
+			})
+		end
 		if not names.shine then
 			local shine = add("shine")
 			shine:toggle({
@@ -9138,6 +9718,8 @@ function library:unload()
 	table.clear(library.scrolls)
 	table.clear(library.shines)
 	table.clear(library.options)
+	table.clear(library.entries)
+	table.clear(library.riskylabels)
 	table.clear(library.extensions)
 	table.clear(library.scopes)
 	library.extensiontab = nil

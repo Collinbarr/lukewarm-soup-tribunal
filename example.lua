@@ -56,10 +56,12 @@ for _, tab in { combat, environment, character } do
 	children:colorpicker({ name = "child color", default = Color3.fromRGB(157, 157, 255) })
 
 	local right = general:section("extra", "right")
-	right:toggle({ name = "option four" })
+	-- the tooltip shows when the mouse rests on it, risky gives it a warning color
+	right:toggle({ name = "option four", tooltip = "a short text about what this option does", risky = true })
 	right:slider({ name = "slider", min = 0, max = 100, default = 50, suffix = "%" })
 	right:slider({
 		name = "speed",
+		tooltip = "how fast you walk, 16 is normal",
 		min = 16,
 		max = 200,
 		default = 16,
