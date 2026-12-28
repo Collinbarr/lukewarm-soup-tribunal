@@ -76,7 +76,7 @@ the default doesn't run the callback. give an option `save = false` to leave it 
 - `label:colorpicker({ name, default, alpha, callback })` adds swatches to a label's row, like on a toggle
 - `toggle:settings({ width })` can hold every option except hotkeys, also more settings, and scrolls when it's too tall
 - `library:onunload(callback)` runs a function when the library is unloaded
-- the box in the title bar searches every option, control and f opens it. picking a result opens its page, scrolls to it and lights it up. `library:window({ search = false })` leaves it out
+- control and f opens a search over the page that finds every option, on phones there's a button for it. pressing them again or anywhere else closes it. picking a result opens its page, scrolls to it and lights it up. `library:window({ search = false })` leaves it out
 - right control shows or hides the ui, change it with `library.togglekey` before making the window. people can pick their own key in the ui settings
 - `section:hotkey({ name, default, keyonly = true, callback })` only picks a key, the callback gets it
 - the first time someone uses the library a message shows the menu key and where configs are. `library:window({ welcome = "text" })` changes it and `welcome = false` turns it off

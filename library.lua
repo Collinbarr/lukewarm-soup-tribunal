@@ -649,6 +649,10 @@ local function iscovered(window, frame, position)
 		return true
 	end
 	local popup = getpopupat(window, position)
+	local search = window.searchframe
+	if not popup and search and search.Visible and isinside(search, position) then
+		return not frame:IsDescendantOf(search)
+	end
 	return popup ~= nil and not frame:IsDescendantOf(popup.clip)
 end
 
@@ -1060,10 +1064,11 @@ local function layoutpopup(popup)
 	if popup.isdropdown then
 		width = popup.width or button.AbsoluteSize.X
 		x = corner.X + button.AbsoluteSize.X - width
+		y = corner.Y + button.AbsoluteSize.Y + 2
 		if popup.iscentered then
 			x = corner.X + math.floor((button.AbsoluteSize.X - width) / 2)
+			y = corner.Y + button.AbsoluteSize.Y - 1 -- attached to it
 		end
-		y = corner.Y + button.AbsoluteSize.Y + 2
 		if y + height > limit.Y then
 			y = corner.Y - 2 - height
 		end
@@ -6968,10 +6973,12 @@ do
 	end
 end
 
--- the search in the title bar, it finds options on every page and shows where they are
+-- the search, it finds options on every page and shows where they are
+-- it's hidden until control and f are pressed, phones have a button for it
 do
-	local boxheight, boxwidth, minwidth = 18, 180, 60
-	local resultwidth, maxresults = 300, 8
+	local boxheight, boxwidth = 24, 320
+	local maxresults = 8
+	library.searchbuttonwidth = 56
 
 	-- where an option is: its tab, the settings popups it's in, what to light up and the row on the page
 	local function locate(entry)
@@ -7089,21 +7096,25 @@ do
 		return input.KeyCode == Enum.KeyCode.F
 			and library.open
 			and library.windows[1] ~= nil
-			and library.windows[1].searchbox ~= nil
+			and library.windows[1].opensearch ~= nil
 			and (
 				userinputservice:IsKeyDown(Enum.KeyCode.LeftControl)
 				or userinputservice:IsKeyDown(Enum.KeyCode.RightControl)
 			)
 	end
 
-	function windowclass:addsearch(surface, title, build, header)
+	function windowclass:addsearch(surface, header)
 		local window = self
 		local frame = create("Frame", {
 			Name = "search",
 			Active = true,
+			AnchorPoint = Vector2.new(0.5, 0),
 			BackgroundColor3 = "outline",
 			BorderSizePixel = 0,
-			Parent = surface,
+			Position = UDim2.new(0.5, 0, 0.2, 0),
+			Visible = false,
+			ZIndex = 19, -- over the page and under popups
+			Parent = self.frame,
 		})
 		local border = createlayer(frame, "border", 1)
 		local control = createlayer(border, "control", 1)
@@ -7118,7 +7129,7 @@ do
 			TextSize = textsize,
 			TextTransparency = 1,
 		})
-		local focuscaret, getindex = createtyping(control, box, "search")
+		local focuscaret, getindex = createtyping(control, box, "search every option")
 		local cover = create("Frame", {
 			Name = "cover",
 			Active = true,
@@ -7127,30 +7138,7 @@ do
 			ZIndex = 5,
 			Parent = frame,
 		})
-		self.searchbox = box
-
-		-- between the title and the build, or beside the tabs of a horizontal window
-		local function layout()
-			local space = surface.AbsoluteSize.X
-			local y = accentheight + math.floor((header - boxheight) / 2) + 1
-			if self.ishorizontal then
-				frame.Visible = space >= 420
-				frame.Position = UDim2.new(1, -edge - 90, 0, y)
-				frame.Size = UDim2.fromOffset(90, boxheight)
-				return
-			end
-			local left = edge + math.ceil(title.TextBounds.X) + 12
-			local right = space - edge - math.ceil(build.TextBounds.X) - 12
-			local width = math.min(right - left, boxwidth)
-			frame.Visible = width >= minwidth
-			local x = math.clamp(math.floor((space - width) / 2), left, math.max(right - width, left))
-			frame.Position = UDim2.fromOffset(x, y)
-			frame.Size = UDim2.fromOffset(width, boxheight)
-		end
-		library.onbounds(title, layout)
-		library.onbounds(build, layout)
-		connect(surface:GetPropertyChangedSignal("AbsoluteSize"), layout)
-		layout()
+		self.searchbox, self.searchframe = box, frame
 
 		local ishovered, isfocused = false, false
 		local function light()
@@ -7160,7 +7148,17 @@ do
 		local popup = createemptypopup(self, frame, 0, function() end)
 		popup.isdropdown = true
 		popup.iscentered = true
-		popup.width = resultwidth
+		local function layout()
+			local width = math.min(boxwidth, self.frame.AbsoluteSize.X - 40)
+			frame.Size = UDim2.fromOffset(width, boxheight)
+			popup.width = width
+			if ispopupopen(popup) then
+				layoutpopup(popup)
+			end
+		end
+		connect(self.frame:GetPropertyChangedSignal("AbsoluteSize"), layout)
+		layout()
+
 		local holder = createholder(popup)
 		local rows, results, selected = {}, {}, 1
 
@@ -7176,15 +7174,28 @@ do
 			end
 		end
 
+		function self.closesearch()
+			if frame.Visible then
+				frame.Visible = false
+				box.Text = ""
+				box:ReleaseFocus()
+				if ispopupopen(popup) then
+					closepopup(self, popup.below)
+				end
+			end
+		end
+		function self.opensearch()
+			closepopup(self)
+			frame.Visible = true
+			box:CaptureFocus()
+		end
+
 		local function pick(index)
 			local result = results[index]
-			if not result then
-				return
+			if result then
+				self.closesearch()
+				task.spawn(reveal, result.entry)
 			end
-			box.Text = ""
-			box:ReleaseFocus()
-			closepopup(self)
-			task.spawn(reveal, result.entry)
 		end
 
 		for index = 1, maxresults do
@@ -7259,12 +7270,14 @@ do
 			focuscaret(true)
 			update()
 		end)
-		connect(box.FocusLost, function(isenter)
+		connect(box.FocusLost, function(isenter, input)
 			isfocused = false
 			light()
 			focuscaret(false)
 			if isenter then
 				pick(selected)
+			elseif input and input.KeyCode == Enum.KeyCode.Escape then
+				self.closesearch()
 			end
 		end)
 		connect(box:GetPropertyChangedSignal("Text"), function()
@@ -7274,21 +7287,46 @@ do
 		end)
 
 		connect(userinputservice.InputBegan, function(input)
-			if box:IsFocused() then
+			local issearch = window == library.windows[1] and library.issearchkey(input)
+			if issearch and frame.Visible then
+				task.wait() -- so the f isn't left in it
+				self.closesearch()
+			elseif issearch then
+				if not listening and not userinputservice:GetFocusedTextBox() then
+					task.wait() -- so the f isn't typed in it
+					self.opensearch()
+				end
+			elseif box:IsFocused() then
 				local count = math.min(#results, maxresults)
 				local step = input.KeyCode == Enum.KeyCode.Down and 1 or input.KeyCode == Enum.KeyCode.Up and -1
 				if step and count > 0 then
 					selected = (selected - 1 + step) % count + 1
 					updaterows()
 				end
-			elseif window == library.windows[1] and frame.Visible and library.issearchkey(input) then
-				if not listening and not userinputservice:GetFocusedTextBox() then
-					task.wait() -- so the f isn't typed in it
-					box:CaptureFocus()
+			end
+
+			-- pressing anywhere else closes it
+			if frame.Visible and ispressed(input) and not isinside(frame, input.Position) then
+				if not (ispopupopen(popup) and isinside(popup.clip, input.Position)) then
+					self.closesearch()
 				end
 			end
 		end)
-		return frame
+
+		-- there's no keyboard to open it with on a phone
+		if library.ismobile then
+			local button = createlabel(surface, "search", "textdim")
+			button.Active = true
+			button.AnchorPoint = Vector2.new(1, 0)
+			button.Position = UDim2.new(1, -edge, 0, accentheight)
+			button.Size = UDim2.fromOffset(library.searchbuttonwidth, header)
+			button.TextXAlignment = Enum.TextXAlignment.Center
+			makepressable(self, button, function(isover)
+				fadetext(button, isover and "text" or "textdim")
+			end, function()
+				task.delay(0, self.opensearch) -- this press would close it again
+			end)
+		end
 	end
 end
 
@@ -7412,18 +7450,17 @@ function library:window(options)
 	library.windows[#library.windows + 1] = window
 
 	if options.search ~= false then
-		window:addsearch(surface, title, build, header)
+		window:addsearch(surface, header)
 	end
 	local tabarea = createtabarea(window, ishorizontal and surface or background)
 	if ishorizontal then
 		local function layout()
 			local left = edge + math.ceil(title.TextBounds.X) + edge
 			tabarea.Position = UDim2.fromOffset(left, accentheight + 2)
-			local search = window.searchbox and surface.AbsoluteSize.X >= 420 and 90 + edge or 0
+			local search = window.searchbox and library.ismobile and library.searchbuttonwidth + edge or 0
 			tabarea.Size = UDim2.new(1, -left - edge - search, 0, header - 4)
 		end
 		library.onbounds(title, layout)
-		connect(surface:GetPropertyChangedSignal("AbsoluteSize"), layout)
 		layout()
 	else
 		tabarea.Position = UDim2.fromOffset(contentpadding, contentpadding)
@@ -7490,7 +7527,7 @@ function library:window(options)
 			local key = string.lower((string.gsub(library.togglekey.Name, "(%l)(%u)", "%1 %2")))
 			local text = "press " .. key .. " to show or hide the menu. control + f searches every option. "
 			if library.ismobile then
-				text = "the hide button shows or hides the menu. "
+				text = "the hide button shows or hides the menu, and search finds every option. "
 			end
 			library:notify({
 				title = "welcome to " .. firsthalf .. secondhalf,
@@ -7517,6 +7554,9 @@ function library:toggle(open)
 	stoplistening()
 
 	for _, window in library.windows do
+		if window.closesearch then
+			window.closesearch()
+		end
 		closepopup(window)
 	end
 	updatevisibility()
