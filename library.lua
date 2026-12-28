@@ -3283,7 +3283,9 @@ do
 
 		self.position = Vector2.new(x, y)
 		self.viewport = viewport
-		self.isright = x + self.size.X / 2 > viewport.X / 2
+		-- what stays in place when the width changes: 0 is the left edge, 0.5 the middle and 1 the right edge
+		local offset = x + self.size.X / 2 - viewport.X / 2
+		self.anchor = math.abs(offset) <= 2 and 0.5 or offset > 0 and 1 or 0
 		self:place()
 	end
 
@@ -3293,14 +3295,16 @@ do
 		self.group.Position = position
 	end
 
-	-- overlays on the right side of the screen grow to the left
+	-- overlays grow away from the side of the screen they're on, or both ways in the middle
 	function overlayclass:resize()
 		local size = Vector2.new(math.round(self.width.value), math.round(self.height.value))
 		if size == self.size then
 			return
 		end
 
-		if self.isright then
+		if self.anchor == 0.5 then
+			self.position = Vector2.new(math.floor((self.viewport.X - size.X) / 2), self.position.Y)
+		elseif self.anchor == 1 then
 			self.position = self.position + Vector2.new(self.size.X - size.X, 0)
 		end
 		self.size = size
@@ -3342,16 +3346,24 @@ do
 		end
 	end
 
-	-- the distance to the right edge is saved on that side, so it fits with any width or screen
+	-- saves the side it's on too, so it fits with any width or screen
 	function overlayclass:getsaved()
 		local right = self.viewport.X - self.position.X - self.size.X
-		return { x = self.position.X, y = self.position.Y, right = self.isright and right or nil }
+		return {
+			x = self.position.X,
+			y = self.position.Y,
+			right = self.anchor == 1 and right or nil,
+			middle = self.anchor == 0.5 or nil,
+		}
 	end
 
 	function overlayclass:setsaved(saved)
 		local x, right = tonumber(saved.x) or 0, tonumber(saved.right)
-		if right then
-			x = workspace.CurrentCamera.ViewportSize.X - right - self.size.X
+		local space = workspace.CurrentCamera.ViewportSize.X - self.size.X
+		if saved.middle then
+			x = space / 2
+		elseif right then
+			x = space - right
 		end
 		self:setposition(x, tonumber(saved.y) or 0)
 	end
@@ -3417,7 +3429,7 @@ do
 	connect(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), function()
 		for _, overlay in library.overlays do
 			local change = workspace.CurrentCamera.ViewportSize.X - overlay.viewport.X
-			overlay:setposition(overlay.position.X + (overlay.isright and change or 0), overlay.position.Y)
+			overlay:setposition(overlay.position.X + change * overlay.anchor, overlay.position.Y)
 		end
 	end)
 
@@ -3428,12 +3440,12 @@ do
 		return isfound and ping or 0
 	end
 
-	-- shows the title, build, fps, ping and time in the top right
+	-- shows the title, build, fps, ping and time at the top of the screen
 	-- options are title, accenttitle and build, see overlayclass for what it can do
 	function library:watermark(options)
 		options = options or {}
 		local viewport = workspace.CurrentCamera.ViewportSize
-		local position = Vector2.new(viewport.X - 210, 10)
+		local position = Vector2.new((viewport.X - 200) / 2, 10)
 		local allparts = { "title", "build", "fps", "ping", "time" }
 		local overlay = createoverlay("watermark", position, 200, watermarkheight, allparts)
 		local parts, partsbyname = {}, {}
@@ -3547,7 +3559,6 @@ do
 		updatetexts(0)
 		overlay.update()
 		overlay:step(0)
-		overlay:setposition(position.X + 200 - overlay.size.X, position.Y)
 		updatevisibility()
 		return overlay
 	end
