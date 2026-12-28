@@ -17,6 +17,7 @@ local httpservice = cloneref(game:GetService("HttpService"))
 local runservice = cloneref(game:GetService("RunService"))
 local tweenservice = cloneref(game:GetService("TweenService"))
 local userinputservice = cloneref(game:GetService("UserInputService"))
+local workspace = cloneref(game:GetService("Workspace"))
 
 local library = {
 	connections = {},
@@ -335,7 +336,7 @@ end
 -- this uses the one from the settings, also when it's changed later, and puts the old one back on unload
 if setfpscap and getfpscap then
 	pcall(function()
-		local settings = UserSettings():GetService("UserGameSettings")
+		local settings = cloneref(UserSettings():GetService("UserGameSettings"))
 		local oldcap = getfpscap()
 
 		local function update()
@@ -3582,8 +3583,9 @@ do
 	end)
 
 	local function getping()
+		local stats = cloneref(game:GetService("Stats"))
 		local isfound, ping = pcall(function()
-			return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
+			return stats.Network.ServerStatsItem["Data Ping"]:GetValue()
 		end)
 		return isfound and ping or 0
 	end
