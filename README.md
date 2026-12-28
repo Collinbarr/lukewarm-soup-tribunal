@@ -16,6 +16,7 @@ section:toggle({ name = "option", default = true, callback = print })
 - `tab:section("main", "left")` adds a titled box to a tab or subtab, on the left or right
 - `section:toggle({ name, default, callback })` adds an on/off box, `toggle:set(true)` changes it and `toggle.value` reads it
 - `section:slider({ name, min, max, default, step, suffix, callback })` adds a slider, `slider:set(50)` changes it and `slider.value` reads it
+- `section:button({ name, callback })` adds a button, give it 2 or 3 tables to put that many in one row: `section:button({ name = "save" }, { name = "load" })`
 - `toggle:settings()` puts a cog on the right of a toggle, it opens a popup you add options to like a section: `toggle:settings():toggle({ name = "setting" })`
 - right control shows or hides the ui, change it with `library.togglekey`
 - `library:toggle()` does the same from a script

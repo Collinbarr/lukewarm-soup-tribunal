@@ -64,6 +64,9 @@ local boxsize = 11
 local barheight = 16
 local sliderheight = rowheight + barheight + 4 -- the name, the bar and a gap under it
 local valuetextsize = 12
+local buttonheight = 20
+local buttongap = 4 -- space between buttons, and between rows of them
+local maxbuttons = 3 -- how many fit in one row
 local cogsize = 12 -- the same size as the image, scaling it would blur it
 local popupwidth = 150
 local popuppadding = 5
@@ -857,6 +860,54 @@ function sectionclass:slider(options)
 	slider:set(options.default or min)
 	slider.callback = options.callback -- added last so the default doesn't call it
 	return slider
+end
+
+local function createbutton(window, row, options, index, count)
+	local frame = create("Frame", {
+		Name = options.name,
+		Active = true,
+		BackgroundColor3 = library.theme.outline,
+		BorderSizePixel = 0,
+		-- every button is as wide as the others, with a gap between them
+		Position = UDim2.new((index - 1) / count, (index - 1) * buttongap / count, 0, buttongap / 2),
+		Size = UDim2.new(1 / count, -(count - 1) * buttongap / count, 0, buttonheight),
+		Parent = row,
+	})
+	local border = createlayer(frame, "border", 1)
+	local surface = createlayer(border, "surface", 1)
+	addshade(surface)
+
+	local label = createlabel(surface, options.name, "textdim")
+	label.TextXAlignment = Enum.TextXAlignment.Center
+	label.TextTruncate = Enum.TextTruncate.AtEnd
+	label.Position = UDim2.fromOffset(0, -1)
+
+	makepressable(window, frame, function(ishovered)
+		animate(border, hovertween, {
+			BackgroundColor3 = library.theme[ishovered and "accent" or "border"],
+		})
+		fadetext(label, ishovered and "text" or "textdim")
+	end, function()
+		surface.BackgroundColor3 = library.theme.accent
+		animate(surface, filltween, { BackgroundColor3 = library.theme.surface })
+
+		if options.callback then
+			task.spawn(options.callback)
+		end
+	end)
+end
+
+-- adds a row of 1 to 3 buttons, give it one table with a name and callback for each button
+function sectionclass:button(...)
+	local buttons = { ... }
+	if #buttons == 0 or #buttons > maxbuttons then
+		error("a row holds 1 to " .. maxbuttons .. " buttons", 2)
+	end
+
+	local row = createrow(self, "buttons", buttonheight + buttongap)
+	for index, options in buttons do
+		createbutton(self.window, row, options, index, #buttons)
+	end
 end
 
 -- a titled box that holds options

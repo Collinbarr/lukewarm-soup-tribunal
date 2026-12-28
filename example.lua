@@ -51,6 +51,22 @@ for _, tab in { combat, render, environment, character } do
 			print("speed is", value)
 		end,
 	})
+
+	local function press(name)
+		return function()
+			print("pressed", name)
+		end
+	end
+
+	-- up to 3 buttons can share a row
+	local buttons = general:section("buttons", "left")
+	buttons:button({ name = "button", callback = press("button") })
+	buttons:button({ name = "save", callback = press("save") }, { name = "load", callback = press("load") })
+	buttons:button(
+		{ name = "one", callback = press("one") },
+		{ name = "two", callback = press("two") },
+		{ name = "three", callback = press("three") }
+	)
 end
 
 local interface = configs:section("interface", "left")
