@@ -28,7 +28,6 @@ local library = {
 		border = Color3.fromRGB(53, 54, 57),
 		surface = Color3.fromRGB(33, 34, 36),
 		sidebar = Color3.fromRGB(26, 26, 28),
-		selected = Color3.fromRGB(36, 37, 39),
 		section = Color3.fromRGB(26, 26, 28),
 		accent = Color3.fromRGB(142, 148, 235), -- periwinkle
 		accentlight = Color3.fromRGB(222, 225, 255),
@@ -46,13 +45,14 @@ local accentheight = 2
 local headerheight = 24
 local edge = 8 -- space between the window border and the panel
 local sidebarwidth = 84
-local tabheight = 20
+local tabheight = 24
 local subtabbarheight = 24
 local contentpadding = 8
 local rowheight = 18
 local boxsize = 11
 local sectionpadding = 8
 local sectiontop = 10 -- space above the first row, leaves room for the section title
+local shinetween = TweenInfo.new(4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, false, 1)
 local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
 for _, folder in { "SpectralScripts", assetfolder } do
@@ -303,9 +303,6 @@ local function makedraggable(window)
 	connect(userinputservice.WindowFocusReleased, stop)
 end
 
-local windowclass = {}
-windowclass.__index = windowclass
-
 local function setcolors(instance, first, second, rotation)
 	instance.BackgroundColor3 = Color3.new(1, 1, 1) -- the gradient supplies the color
 	return create("UIGradient", {
@@ -440,8 +437,7 @@ local function updatetab(tab)
 		-- subtabs fade from light to dark, the selected one is flipped
 		tab.gradient.Rotation = isselected and 270 or 90
 	else
-		tab.button.BackgroundTransparency = isselected and 0 or 1
-		tab.line.Visible = isselected
+		tab.indicator.Visible = isselected
 	end
 
 	fadetext(tab.label, isselected and "accent" or tab.hovered and "text" or "textdim")
@@ -471,7 +467,7 @@ local function createtab(owner, name, window, pageparent)
 	local button = create("Frame", {
 		Name = name,
 		Active = true,
-		BackgroundColor3 = library.theme.selected,
+		BackgroundTransparency = issubtab and 0 or 1,
 		BorderSizePixel = 0,
 		Parent = owner.tabholder,
 	})
@@ -497,17 +493,13 @@ local function createtab(owner, name, window, pageparent)
 		tab.label = createlabel(button, name, "textdim")
 		tab.label.TextXAlignment = Enum.TextXAlignment.Center
 	else
-		tab.line = create("Frame", {
-			Name = "line",
-			BackgroundColor3 = library.theme.accent,
-			BorderSizePixel = 0,
-			Position = UDim2.fromOffset(2, 2),
-			Size = UDim2.new(0, 2, 1, -4),
-			Parent = button,
-		})
+		-- the selected tab gets the same box as a selected subtab
+		tab.indicator = createlayer(button, "outline", 4, 0, 4, 0)
+		local fill = createlayer(createlayer(tab.indicator, "border", 1), "tabdark", 1)
+		setcolors(fill, library.theme.tablight, library.theme.tabdark, 270)
 		tab.label = createlabel(button, name, "textdim")
-		tab.label.Position = UDim2.fromOffset(9, 0)
-		tab.label.Size = UDim2.new(1, -9, 1, 0)
+		tab.label.Position = UDim2.fromOffset(11, 0)
+		tab.label.Size = UDim2.new(1, -11, 1, 0)
 	end
 	owner.tabs[#owner.tabs + 1] = tab
 
@@ -626,6 +618,8 @@ function tabclass:section(name, side)
 	title.Size = UDim2.fromOffset(0, accentheight)
 	title.ZIndex = 3
 	create("UIPadding", {
+		PaddingTop = UDim.new(0, -1), -- moves the text up 1px without moving the gap
+		PaddingBottom = UDim.new(0, 1),
 		PaddingLeft = UDim.new(0, 3),
 		PaddingRight = UDim.new(0, 3),
 		Parent = title,
@@ -686,7 +680,18 @@ function library:window(options)
 		Size = UDim2.new(1, 0, 0, accentheight),
 		Parent = surface,
 	})
-	setcolors(accent, theme.accentlight, theme.accent)
+
+	-- a soft highlight that slowly sweeps across, it starts and ends fully off the bar
+	local shine = setcolors(accent, theme.accent, theme.accent)
+	shine.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, theme.accent),
+		ColorSequenceKeypoint.new(0.3, theme.accent),
+		ColorSequenceKeypoint.new(0.5, theme.accentlight),
+		ColorSequenceKeypoint.new(0.7, theme.accent),
+		ColorSequenceKeypoint.new(1, theme.accent),
+	})
+	shine.Offset = Vector2.new(-0.7, 0)
+	tweenservice:Create(shine, shinetween, { Offset = Vector2.new(0.7, 0) }):Play()
 
 	-- the second half of the title uses the accent color
 	local title = createlabel(surface, "", "text")
@@ -708,8 +713,8 @@ function library:window(options)
 	local tabholder = create("Frame", {
 		Name = "tabs",
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(0, 6),
-		Size = UDim2.new(0, sidebarwidth, 1, -6),
+		Position = UDim2.fromOffset(0, 4),
+		Size = UDim2.new(0, sidebarwidth, 1, -4),
 		Parent = background,
 	})
 
