@@ -76,7 +76,6 @@ local popuppadding = 5
 local popupgap = 4
 local pickerpadding = 6 -- space around and between the parts of a color picker
 local pickerbarsize = 14 -- how thick the hue and alpha bars are
-local swatchwidth = 24
 local sectionpadding = 8
 local sectiontop = 10 -- space above the first row, leaves room for the section title
 local shinewidth = 180
@@ -1071,21 +1070,19 @@ function sectionclass:colorpicker(options)
 
 	local label = createlabel(row, options.name, "textdim")
 	label.Position = UDim2.fromOffset(0, -1)
-	label.Size = UDim2.new(1, -swatchwidth - 6, 1, 0)
+	label.Size = UDim2.new(1, -boxsize - 6, 1, 0)
 
-	local swatchframe = create("Frame", {
+	-- as big as a toggle's box, with a checkerboard under the color
+	local checker = create("Frame", {
 		Name = "swatch",
 		AnchorPoint = Vector2.new(1, 0),
-		BackgroundColor3 = library.theme.outline,
 		BorderSizePixel = 0,
 		Position = UDim2.new(1, 0, 0, (rowheight - boxsize) / 2),
-		Size = UDim2.fromOffset(swatchwidth, boxsize),
+		Size = UDim2.fromOffset(boxsize, boxsize),
 		Parent = row,
 	})
-	local swatchborder = createlayer(swatchframe, "border", 1)
-	local swatcharea = createlayer(swatchborder, "surface", 1)
-	createchecker(swatcharea, swatchwidth - 4, boxsize - 4, 4)
-	local swatch = createlayer(swatcharea, "accent", 0)
+	createchecker(checker, boxsize, boxsize, 4)
+	local swatch = createlayer(checker, "accent", 0)
 	addshade(swatch)
 
 	-- a square for saturation and brightness, hue on its right and alpha below both
@@ -1100,9 +1097,6 @@ function sectionclass:colorpicker(options)
 		swatch = swatch,
 	}, pickerclass)
 	picker.popup = createpopup(self.window, row, alphatop + pickerbarsize + pickerpadding, function(islit)
-		animate(swatchborder, hovertween, {
-			BackgroundColor3 = library.theme[islit and "accent" or "border"],
-		})
 		fadetext(label, islit and "text" or "textdim")
 	end)
 
