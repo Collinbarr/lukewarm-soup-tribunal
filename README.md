@@ -8,6 +8,6 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/Collinbarr/lukewarm-s
 local window = getgenv().library:window()
 ```
 
-- `library:window({ size = Vector2.new(500, 430) })` makes a draggable window and returns `gui`, `frame` and `content`
+- `library:window({ size = Vector2.new(450, 580) })` makes a draggable window and returns `gui`, `frame` and `content`
 - `library:unload()` removes everything
 - `library.theme` holds the colors, change them before making a window

@@ -3,7 +3,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/Collinbarr/lukewarm-s
 local library = getgenv().library
 
 local window = library:window({
-	size = Vector2.new(500, 430),
+	size = Vector2.new(450, 580),
 })
 
 -- library:unload() removes everything

@@ -12,7 +12,6 @@ local cloneref = cloneref or function(instance)
 end
 
 local coregui = cloneref(game:GetService("CoreGui"))
-local guiservice = cloneref(game:GetService("GuiService"))
 local httpservice = cloneref(game:GetService("HttpService"))
 local runservice = cloneref(game:GetService("RunService"))
 local userinputservice = cloneref(game:GetService("UserInputService"))
@@ -33,9 +32,9 @@ local library = {
 local layers = {
 	{ "highlight", 1 },
 	{ "border", 2 },
-	{ "highlight", 3 },
-	{ "outline", 4 },
-	{ "background", 5 },
+	{ "highlight", 6 },
+	{ "outline", 7 },
+	{ "background", 8 },
 }
 
 local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
@@ -75,19 +74,7 @@ local function creategui(order)
 	return gui
 end
 
-local function iswindowhovered(window, mouse)
-	local position = window.frame.AbsolutePosition - window.gui.AbsolutePosition
-	local size = window.frame.AbsoluteSize
-
-	return window.gui.Enabled
-		and window.frame.Visible
-		and mouse.X >= position.X
-		and mouse.Y >= position.Y
-		and mouse.X < position.X + size.X
-		and mouse.Y < position.Y + size.Y
-end
-
--- hides the roblox cursor over windows and draws the triangle in its place
+-- while any window is open, hides the roblox cursor and draws the triangle in its place
 local function createcursor()
 	local forcehide = Enum.OverrideMouseIconBehavior.ForceHide
 	local previousbehavior
@@ -111,12 +98,11 @@ local function createcursor()
 	end
 
 	connect(runservice.RenderStepped, function()
-		local mouse = userinputservice:GetMouseLocation()
 		local isactive = false
 
-		if userinputservice.MouseEnabled and not guiservice.MenuIsOpen then
+		if userinputservice.MouseEnabled then
 			for _, window in library.windows do
-				if window.dragging or iswindowhovered(window, mouse) then
+				if window.gui.Enabled and window.frame.Visible then
 					isactive = true
 					break
 				end
@@ -130,6 +116,7 @@ local function createcursor()
 			return
 		end
 
+		local mouse = userinputservice:GetMouseLocation()
 		label.Position = UDim2.fromOffset(mouse.X, mouse.Y)
 		label.Visible = true
 
@@ -150,7 +137,6 @@ local function makedraggable(window)
 
 	local function stop()
 		draginput = nil
-		window.dragging = false
 	end
 
 	connect(frame.InputBegan, function(input)
@@ -162,7 +148,6 @@ local function makedraggable(window)
 		end
 
 		draginput = input
-		window.dragging = true
 		dragstart = input.Position
 		framestart = frame.AbsolutePosition - gui.AbsolutePosition
 	end)
@@ -200,7 +185,7 @@ end
 function library:window(options)
 	options = options or {}
 
-	local size = options.size or Vector2.new(500, 430)
+	local size = options.size or Vector2.new(450, 580)
 	local viewport = workspace.CurrentCamera.ViewportSize
 
 	local gui = creategui(windoworder)
@@ -238,7 +223,6 @@ function library:window(options)
 		gui = gui,
 		frame = frame,
 		content = content,
-		dragging = false,
 	}
 	library.windows[#library.windows + 1] = window
 
