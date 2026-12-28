@@ -34,12 +34,21 @@ for _, tab in { combat, render, environment, character } do
 
 	local optiontwo = left:toggle({ name = "option two" })
 	optiontwo:hotkey({ default = tab == combat and Enum.KeyCode.T or nil }) -- a key that turns the toggle on and off
-	left:toggle({
+	local optionthree = left:toggle({
 		name = "option three",
+		default = tab == combat,
 		callback = function(value)
 			print("option three is", value)
 		end,
 	})
+
+	-- options under a toggle that fold away while it's off, children can have their own children
+	local children = optionthree:children()
+	local childone = children:toggle({ name = "child one", default = true })
+	childone:children():toggle({ name = "grandchild one", default = true })
+	childone:children():toggle({ name = "grandchild two" })
+	children:slider({ name = "child slider", min = 0, max = 100, default = 25, suffix = "%" })
+	children:colorpicker({ name = "child color", default = Color3.fromRGB(157, 157, 255) })
 
 	local right = general:section("extra", "right")
 	right:toggle({ name = "option four" })

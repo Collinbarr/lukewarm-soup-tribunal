@@ -25,6 +25,7 @@ section:toggle({ name = "option", default = true, callback = print })
 - `toggle:hotkey({ default, mode })` adds a key to the right of a toggle that turns the toggle on and off
 - `section:label("text")` adds a line of text, `label:set("text")` changes it
 - `toggle:settings()` puts three dots on the right of a toggle, they open a popup you add options to like a section: `toggle:settings():toggle({ name = "setting" })`
+- `toggle:children()` returns a section for options that belong to a toggle: `toggle:children():slider({ name = "amount" })`. they're under it, joined by lines, and fold away while it's off. `toggle:children({ always = true })` keeps them visible, and children can have their own children
 - right control shows or hides the ui, change it with `library.togglekey`
 - `library:toggle()` does the same from a script
 - `library:setshine(false)` turns off the moving shine, `library:setshineparts({ "accent bar", "title", "groupboxes", "overlays" })` chooses what has it

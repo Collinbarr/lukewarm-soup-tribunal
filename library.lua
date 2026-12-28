@@ -146,6 +146,10 @@ local popupgap = 4
 local pickerpadding = 6 -- space around and between the parts of a color picker
 local pickerbarsize = 14 -- how thick the hue and alpha bars are
 local sectionpadding = 8
+local childindent = 16 -- how far a toggle's children are moved to the right
+local guidex = 5 -- the line that joins children starts under the middle of the toggle's box
+local guidelength = 7 -- the lines that go from it to each child
+local guidetransparency = 0.55
 local sectiontop = 10 -- space above the first row, leaves room for the section title
 local shinewidth = 180
 local shineglow = 12 -- how far the glow reaches above and below the accent bar
@@ -928,6 +932,57 @@ local function filltoggle(toggle)
 	animate(toggle.fill, filltween, { Size = UDim2.fromOffset(boxsize - 2, height) })
 end
 
+local function change(instance, property, value, info)
+	if info then
+		return animate(instance, info, { [property] = value })
+	end
+	instance[property] = value
+	return nil
+end
+
+-- puts a section's rows under each other and makes everything around them fit
+-- with a tween info it's animated, all with the same one so nothing drifts apart
+local function layoutsection(section, info)
+	local height, lastbranch = 0, 0
+	for _, row in section.rows do
+		change(row.frame, "Position", UDim2.fromOffset(section.left, section.top + height), info)
+		if row.branch then
+			lastbranch = section.top + height + row.branch
+		end
+		height = height + row.height
+	end
+	section.height = height
+
+	local parent = section.parent -- the toggle that these are the children of
+	if parent then
+		local isopen = section.always or parent.value
+		section.row.height = isopen and height or 0
+		section.frame.Visible = section.frame.Visible or isopen
+
+		-- the line stops at the last child, so that one gets a corner instead of a fork
+		change(section.guide, "Size", UDim2.fromOffset(1, lastbranch + 1), info)
+		local size = UDim2.new(1, -parent.section.left - parent.section.right, 0, section.row.height)
+		local tween = change(section.frame, "Size", size, info)
+		if tween then
+			tween.Completed:Once(function(state)
+				if state == Enum.PlaybackState.Completed then
+					section.frame.Visible = section.row.height > 0
+				end
+			end)
+		else
+			section.frame.Visible = isopen
+		end
+		layoutsection(parent.section, info)
+	elseif not section.isfilled then
+		change(section.frame, "Size", UDim2.new(1, 0, 0, section.top + height + section.bottom), info)
+	end
+
+	local popup = section.window.popup
+	if popup and popup.section == section then
+		layoutpopup(popup)
+	end
+end
+
 -- the row ends before the dots and hotkey, so pressing those doesn't press the toggle
 local function layouttoggle(toggle)
 	local row, right = toggle.row, 0
@@ -938,10 +993,10 @@ local function layouttoggle(toggle)
 	local holder = toggle.keyholder
 	if holder then
 		local width = holder.Size.X.Offset
-		holder.Position = row.Position + UDim2.new(1, -sectionpadding * 2 - right - width, 0, 0)
+		holder.Position = UDim2.new(1, -right - width, 0, 0)
 		right = right + width
 	end
-	row.Size = UDim2.new(1, -sectionpadding * 2 - right, 0, rowheight)
+	row.Size = UDim2.new(1, -right, 0, rowheight)
 end
 
 function toggleclass:set(value)
@@ -953,6 +1008,10 @@ function toggleclass:set(value)
 		filltoggle(self)
 		if self.linkedhotkey then
 			self.linkedhotkey:sync(value)
+		end
+		if self.childsection and not self.childsection.always then
+			closepopup(self.section.window) -- what it belongs to is about to move
+			layoutsection(self.childsection, slidetween)
 		end
 	end
 
@@ -1344,33 +1403,45 @@ end
 
 local sectionclass = {}
 sectionclass.__index = sectionclass
+sectionclass.left = sectionpadding -- space beside the rows
+sectionclass.right = sectionpadding
 
 -- adds an empty row to the bottom of a section and makes the section taller
-local function createrow(section, name, height)
-	local row = create("Frame", {
+-- branch is how far down a guide line meets it when it's a child, the middle of the first line by default
+local function createrow(section, name, height, branch)
+	branch = branch or rowheight / 2
+	local frame = create("Frame", {
 		Name = name,
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(sectionpadding, section.top + section.height),
-		Size = UDim2.new(1, -sectionpadding * 2, 0, height),
+		Size = UDim2.new(1, -section.left - section.right, 0, height),
 		Parent = section.body,
 	})
-	section.height = section.height + height
-	if not section.isfilled then
-		section.frame.Size = UDim2.new(1, 0, 0, section.top + section.height + section.bottom)
+	if section.parent then
+		create("Frame", {
+			Name = "guide",
+			BackgroundColor3 = "textdim",
+			BackgroundTransparency = guidetransparency,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(guidex + 1 - childindent, branch),
+			Size = UDim2.fromOffset(guidelength, 1),
+			Parent = frame,
+		})
 	end
 
-	local popup = section.window.popup
-	if popup and popup.section == section then
-		layoutpopup(popup)
-	end
-
-	return row
+	section.rows[#section.rows + 1] = { frame = frame, height = height, branch = branch }
+	layoutsection(section)
+	return frame
 end
 
--- adds an on/off box, options are name, default and callback
 function sectionclass:toggle(options)
-	local row = createrow(self, options.name, rowheight)
-	row.Active = true
+	local holder = createrow(self, options.name, rowheight)
+	local row = create("Frame", {
+		Name = "row",
+		Active = true,
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+		Parent = holder,
+	})
 
 	local box = create("Frame", {
 		Name = "box",
@@ -1395,7 +1466,8 @@ function sectionclass:toggle(options)
 
 	local label = createlabel(row, options.name, "textdim")
 	label.Position = UDim2.fromOffset(boxsize + 6, -1)
-	label.Size = UDim2.new(1, -boxsize - 6, 1, 0)
+	label.Size = UDim2.new(1, -boxsize - 10, 1, 0)
+	label.TextTruncate = Enum.TextTruncate.AtEnd
 
 	local toggle = setmetatable({
 		name = options.name,
@@ -1403,6 +1475,7 @@ function sectionclass:toggle(options)
 		hovered = false,
 		callback = options.callback,
 		section = self,
+		holder = holder, -- also holds the dots and hotkey
 		row = row,
 		boxborder = boxborder,
 		fill = fill,
@@ -2409,7 +2482,7 @@ function toggleclass:hotkey(options)
 		Name = "hotkey",
 		Active = true,
 		BackgroundTransparency = 1,
-		Parent = section.body,
+		Parent = self.holder,
 	})
 
 	options = options or {}
@@ -2659,7 +2732,7 @@ function sectionclass:button(...)
 		error("a row holds 1 to " .. maxbuttons .. " buttons", 2)
 	end
 
-	local row = createrow(self, "buttons", buttonheight + buttongap)
+	local row = createrow(self, "buttons", buttonheight + buttongap, (buttonheight + buttongap) / 2)
 	for index, options in buttons do
 		createbutton(self.window, row, options, index, #buttons)
 	end
@@ -2714,7 +2787,62 @@ local function createsection(window, parent, name, path)
 		top = sectiontop,
 		bottom = sectionpadding,
 		height = 0,
+		rows = {},
 	}, sectionclass)
+end
+
+-- returns a section for options that belong to the toggle, they're under it with lines that branch to each one
+-- they fold away while the toggle is off, unless options has always = true
+function toggleclass:children(options)
+	if self.childsection then
+		return self.childsection
+	end
+
+	local section = self.section
+	if section.ispopup then
+		error("a toggle in a settings popup can't have children", 2)
+	end
+
+	local frame = create("Frame", {
+		Name = self.name .. " children",
+		BackgroundTransparency = 1,
+		ClipsDescendants = true,
+		Visible = false,
+		Parent = section.body,
+	})
+	local row = { frame = frame, height = 0 }
+	for index, other in section.rows do
+		if other.frame == self.holder then
+			table.insert(section.rows, index + 1, row)
+			break
+		end
+	end
+
+	self.childsection = setmetatable({
+		window = section.window,
+		parent = self,
+		always = options ~= nil and options.always == true,
+		row = row,
+		frame = frame,
+		body = frame,
+		guide = create("Frame", {
+			Name = "guide",
+			BackgroundColor3 = "textdim",
+			BackgroundTransparency = guidetransparency,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(guidex, 0),
+			Parent = frame,
+		}),
+		path = section.path .. "/" .. self.name,
+		save = section.save,
+		left = childindent,
+		right = 0,
+		top = 0,
+		bottom = 0,
+		height = 0,
+		rows = {},
+	}, sectionclass)
+	return self.childsection
 end
 
 -- adds three dots to the right of the toggle, they open a popup that takes options like a section does
@@ -2723,7 +2851,7 @@ function toggleclass:settings()
 		return self.popup.section
 	end
 
-	local window, row = self.section.window, self.row
+	local window = self.section.window
 	if self.section.ispopup then
 		error("a toggle in a settings popup can't have its own settings", 2)
 	end
@@ -2734,9 +2862,9 @@ function toggleclass:settings()
 		Name = "settings",
 		Active = true,
 		BackgroundTransparency = 1,
-		Position = row.Position + UDim2.new(1, 2 - sectionpadding * 2 - rowheight, 0, 0),
+		Position = UDim2.new(1, 2 - rowheight, 0, 0),
 		Size = UDim2.fromOffset(rowheight, rowheight),
-		Parent = self.section.body,
+		Parent = self.holder,
 	})
 
 	-- three dots that end where the other controls do
@@ -2770,6 +2898,7 @@ function toggleclass:settings()
 		top = popuppadding,
 		bottom = popuppadding,
 		height = 0,
+		rows = {},
 		ispopup = true,
 	}, sectionclass)
 
