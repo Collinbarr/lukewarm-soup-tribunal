@@ -37,9 +37,14 @@ local library = {
 		glow = Color3.fromRGB(178, 184, 255),
 		shine = Color3.fromRGB(255, 255, 255),
 		text = Color3.fromRGB(220, 221, 224),
-		textdim = Color3.fromRGB(140, 142, 147),
+		textdim = Color3.fromRGB(150, 152, 158),
 		tablight = Color3.fromRGB(42, 43, 46),
 		tabdark = Color3.fromRGB(26, 27, 29),
+		pattern = Color3.fromRGB(255, 255, 255), -- drawn very faintly over the content area
+		rowdark = Color3.fromRGB(19, 19, 21), -- the rows of lists and dropdowns take turns
+		rowlight = Color3.fromRGB(34, 35, 38),
+		rowhover = Color3.fromRGB(43, 44, 48),
+		rowselected = Color3.fromRGB(50, 51, 62),
 		checkerlight = Color3.fromRGB(112, 113, 117),
 		checkerdark = Color3.fromRGB(66, 67, 70),
 	},
@@ -50,7 +55,6 @@ local fonturl =
 	"https://raw.githubusercontent.com/AllskyTeam/allsky/c8b8ab092956905802d29df683b117d0340a10ec/config_repo/overlay/system_fonts/"
 
 local repourl = "https://raw.githubusercontent.com/Collinbarr/lukewarm-soup-tribunal/main/assets/"
-local cogid = "rbxassetid://94267267860011" -- used when the file can't be downloaded
 
 local textsize = 14
 local accentheight = 2
@@ -75,6 +79,9 @@ local fieldgap = 4 -- space under a field
 local fieldpadding = 5 -- space beside the text in a field or list
 local listrows = 4 -- how many items a list shows before it scrolls
 local dropdownrows = 6
+local patternsize = 64 -- the same size as the image
+local patterntransparency = 0.95
+local shadowsize = 24 -- how far the window's shadow reaches
 local cogsize = 12 -- the same size as the image, scaling it would blur it
 local popupwidth = 150
 local popuppadding = 5
@@ -145,12 +152,17 @@ end
 library.font = Font.new(fontfamily, Enum.FontWeight.Regular)
 library.boldfont = Font.new(fontfamily, Enum.FontWeight.Bold)
 
-local iscogloaded, cogimage = pcall(function()
-	return getcustomasset(getasset(repourl, "cogsmooth.png", "\137PNG"))
-end)
-if not iscogloaded then
-	cogimage = cogid
+-- the uploaded copy at assetid is used when the file can't be downloaded
+local function getimage(name, assetid)
+	local isloaded, image = pcall(function()
+		return getcustomasset(getasset(repourl, name, "\137PNG"))
+	end)
+	return isloaded and image or assetid
 end
+
+local cogimage = getimage("cogsmooth.png", "rbxassetid://94267267860011")
+local patternimage = getimage("pattern.png", "rbxassetid://101268397566190")
+local shadowimage = getimage("shadow.png", "rbxassetid://120339600492523")
 
 local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
 
@@ -409,6 +421,20 @@ local function createwell(parent, name)
 end
 
 -- a sunken area for tabs, with the box that slides to the selected one
+local function createpattern(parent)
+	return create("ImageLabel", {
+		Name = "pattern",
+		BackgroundTransparency = 1,
+		Image = patternimage,
+		ImageColor3 = library.theme.pattern,
+		ImageTransparency = patterntransparency,
+		ScaleType = Enum.ScaleType.Tile,
+		Size = UDim2.fromScale(1, 1),
+		TileSize = UDim2.fromOffset(patternsize, patternsize),
+		Parent = parent,
+	})
+end
+
 local function createtabarea(owner, parent)
 	local theme = library.theme
 	local area, well = createwell(parent, "tabarea")
@@ -672,10 +698,11 @@ local function createpopup(window, button, height, update)
 	return popup
 end
 
--- makes a frame slightly darker towards the bottom
-local function addshade(frame)
+-- makes a frame slightly darker towards the bottom, brightness is how bright the bottom stays
+local function addshade(frame, brightness)
+	brightness = brightness or 0.75
 	create("UIGradient", {
-		Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(0.75, 0.75, 0.75)),
+		Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(brightness, brightness, brightness)),
 		Rotation = 90,
 		Parent = frame,
 	})
@@ -844,7 +871,14 @@ local function updateitem(choice, index)
 	local isselected = item ~= nil and item == choice.value
 
 	row.frame.Visible = item ~= nil
-	row.frame.BackgroundTransparency = isselected and 0 or 1
+	local color = index % 2 == 0 and "rowlight" or "rowdark"
+	if isselected then
+		color = "rowselected"
+	elseif row.hovered then
+		color = "rowhover"
+	end
+	row.frame.BackgroundColor3 = library.theme[color]
+	row.mark.Visible = isselected
 	row.label.Text = item ~= nil and tostring(item) or ""
 	row.label.TextColor3 = library.theme[isselected and "accent" or row.hovered and "text" or "textdim"]
 end
@@ -1112,18 +1146,26 @@ local function createchoice(window, parent, onpick)
 		local frame = create("Frame", {
 			Name = "item",
 			Active = true,
-			BackgroundColor3 = library.theme.tablight,
 			BorderSizePixel = 0,
 			Position = UDim2.fromOffset(0, (index - 1) * rowheight),
 			Size = UDim2.new(1, 0, 0, rowheight),
 			Parent = scroll,
 		})
 		local label = createlabel(frame, "", "textdim")
-		label.Position = UDim2.fromOffset(fieldpadding, -1)
-		label.Size = UDim2.new(1, -fieldpadding * 2, 1, 0)
+		label.Position = UDim2.fromOffset(fieldpadding + 2, -1)
+		label.Size = UDim2.new(1, -fieldpadding * 2 - 2, 1, 0)
 		label.TextTruncate = Enum.TextTruncate.AtEnd
 
-		local row = { frame = frame, label = label, hovered = false }
+		-- an accent line on the left of the selected item
+		local mark = create("Frame", {
+			Name = "mark",
+			BackgroundColor3 = library.theme.accent,
+			BorderSizePixel = 0,
+			Size = UDim2.new(0, 2, 1, 0),
+			Parent = frame,
+		})
+
+		local row = { frame = frame, label = label, mark = mark, hovered = false }
 		choice.rows[index] = row
 
 		listenpress(window, frame, function(ishovered)
@@ -1146,6 +1188,7 @@ function sectionclass:list(options)
 	local frame, surface = createfield(self, options.name, rows * rowheight + 4)
 	self.window.pressables[#self.window.pressables + 1] = frame
 
+	surface.BackgroundColor3 = library.theme.rowdark
 	local list = createchoice(self.window, surface)
 	list:setitems(options.items or {})
 	list:set(options.default)
@@ -1502,6 +1545,7 @@ local function createsection(window, parent, name)
 		Parent = parent,
 	})
 	local body = createlayer(createlayer(frame, "border", 1), "section", 1)
+	addshade(body, 0.85)
 
 	local bar = create("Frame", {
 		Name = "accent",
@@ -1676,6 +1720,8 @@ local function revealpage(tab)
 
 	window.cover.BackgroundTransparency = 0
 	animate(window.cover, pagetween, { BackgroundTransparency = 1 })
+	window.coverpattern.ImageTransparency = patterntransparency
+	animate(window.coverpattern, pagetween, { ImageTransparency = 1 })
 
 	tab.page.Position = UDim2.fromOffset(0, slidedistance)
 	animate(tab.page, pagetween, { Position = UDim2.fromOffset(0, 0) })
@@ -1866,6 +1912,21 @@ function library:window(options)
 		Parent = group,
 	})
 
+	-- a soft shadow around the window, the layers after it cover its middle
+	create("ImageLabel", {
+		Name = "shadow",
+		BackgroundTransparency = 1,
+		Image = shadowimage,
+		ImageColor3 = Color3.new(0, 0, 0),
+		ImageTransparency = 0.4,
+		Position = UDim2.fromOffset(-shadowsize, -shadowsize),
+		ScaleType = Enum.ScaleType.Slice,
+		Size = UDim2.new(1, shadowsize * 2, 1, shadowsize * 2),
+		SliceCenter = Rect.new(46, 46, 50, 50),
+		ZIndex = 0,
+		Parent = frame,
+	})
+
 	local unlockbutton = create("TextButton", {
 		Name = "unlockmouse",
 		BackgroundTransparency = 1,
@@ -1917,6 +1978,8 @@ function library:window(options)
 	pagearea.Size = UDim2.fromScale(1, 1)
 	pagearea.ZIndex = 2
 
+	createpattern(pagewell)
+
 	local pageholder = createlayer(pagewell, "well", contentpadding)
 	pageholder.Name = "pages"
 	pageholder.BackgroundTransparency = 1
@@ -1925,6 +1988,8 @@ function library:window(options)
 	local cover = createlayer(pagewell, "well", 0)
 	cover.BackgroundTransparency = 1
 	cover.ZIndex = 10
+	local coverpattern = createpattern(cover) -- keeps the pattern visible while the cover fades
+	coverpattern.ImageTransparency = 1
 
 	local window = setmetatable({
 		gui = gui,
@@ -1937,6 +2002,7 @@ function library:window(options)
 		pagearea = pagearea,
 		pageholder = pageholder,
 		cover = cover,
+		coverpattern = coverpattern,
 		unlockbutton = unlockbutton,
 	}, windowclass)
 	library.windows[#library.windows + 1] = window
