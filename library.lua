@@ -12,6 +12,7 @@ local cloneref = cloneref or function(instance)
 end
 
 local coregui = cloneref(game:GetService("CoreGui"))
+local guiservice = cloneref(game:GetService("GuiService"))
 local httpservice = cloneref(game:GetService("HttpService"))
 local runservice = cloneref(game:GetService("RunService"))
 local tweenservice = cloneref(game:GetService("TweenService"))
@@ -39,6 +40,8 @@ local library = {
 		textdim = Color3.fromRGB(140, 142, 147),
 		tablight = Color3.fromRGB(42, 43, 46),
 		tabdark = Color3.fromRGB(26, 27, 29),
+		checkerlight = Color3.fromRGB(112, 113, 117),
+		checkerdark = Color3.fromRGB(66, 67, 70),
 	},
 }
 
@@ -71,6 +74,9 @@ local cogsize = 12 -- the same size as the image, scaling it would blur it
 local popupwidth = 150
 local popuppadding = 5
 local popupgap = 4
+local pickerpadding = 6 -- space around and between the parts of a color picker
+local pickerbarsize = 14 -- how thick the hue and alpha bars are
+local swatchwidth = 24
 local sectionpadding = 8
 local sectiontop = 10 -- space above the first row, leaves room for the section title
 local shinewidth = 180
@@ -555,9 +561,8 @@ local function createtextshine(label, text)
 	addshine(copy)
 end
 
-local function updatecog(popup)
-	local isopen = popup.window.popup == popup
-	popup.icon.ImageColor3 = library.theme[isopen and "accent" or popup.hovered and "text" or "textdim"]
+local function updatepopup(popup)
+	popup.update(popup.window.popup == popup or popup.hovered, popup.window.popup == popup)
 end
 
 local function closepopup(window)
@@ -567,7 +572,7 @@ local function closepopup(window)
 	end
 
 	window.popup = nil
-	updatecog(popup)
+	updatepopup(popup)
 
 	local tween = animate(popup.clip, slidetween, { Size = UDim2.fromOffset(popupwidth, 0) })
 	tween.Completed:Once(function(state)
@@ -577,19 +582,22 @@ local function closepopup(window)
 	end)
 end
 
--- unrolls the popup from the top right of its cog, or the top left when it would leave the screen
+-- unrolls the popup from the top right of its button, or the top left when it would leave the screen
 local function layoutpopup(popup)
-	local screen = popup.window.frame:FindFirstAncestorOfClass("ScreenGui").AbsoluteSize
-	local corner = popup.button.AbsolutePosition
-	local height = popup.section.frame.Size.Y.Offset
+	local gui = popup.window.frame:FindFirstAncestorOfClass("ScreenGui")
+	local limit = gui.AbsolutePosition + gui.AbsoluteSize
+	local button = popup.button
+	local corner = button.AbsolutePosition
+	local height = popup.content.Size.Y.Offset
 
-	local x = corner.X + rowheight + popupgap
-	if x + popupwidth > screen.X then
+	local x = corner.X + button.AbsoluteSize.X + popupgap
+	if x + popupwidth > limit.X then
 		x = corner.X - popupgap - popupwidth
 	end
+	-- the first option lines up with the button, unless that puts the popup below the screen
+	local y = math.min(corner.Y - popuppadding, limit.Y - height)
 
-	-- the first option lines up with the toggle
-	local offset = Vector2.new(x, corner.Y - popuppadding) - popup.window.frame.AbsolutePosition
+	local offset = Vector2.new(x, y) - popup.window.frame.AbsolutePosition
 	popup.clip.Position = UDim2.fromOffset(offset.X, offset.Y)
 	animate(popup.clip, slidetween, { Size = UDim2.fromOffset(popupwidth, height) })
 end
@@ -598,8 +606,52 @@ local function openpopup(popup)
 	closepopup(popup.window)
 	popup.window.popup = popup
 	popup.clip.Visible = true
-	updatecog(popup)
+	updatepopup(popup)
 	layoutpopup(popup)
+end
+
+-- makes an empty popup that button opens and closes, its height follows popup.content
+-- update(islit, isopen) runs when the button is hovered and when the popup opens or closes
+local function createpopup(window, button, height, update)
+	local clip = create("Frame", {
+		Name = "popup",
+		Active = true,
+		BackgroundColor3 = library.theme.outline,
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		Size = UDim2.fromOffset(popupwidth, 0),
+		Visible = false,
+		ZIndex = 20,
+		Parent = window.frame,
+	})
+	createlayer(createlayer(clip, "border", 1), "section", 1)
+
+	local popup = {
+		window = window,
+		button = button,
+		clip = clip,
+		content = create("Frame", {
+			Name = "content",
+			BackgroundTransparency = 1,
+			Size = UDim2.new(1, 0, 0, height),
+			Parent = clip,
+		}),
+		hovered = false,
+		update = update,
+	}
+
+	makepressable(window, button, function(ishovered)
+		popup.hovered = ishovered
+		updatepopup(popup)
+	end, function()
+		if window.popup == popup then
+			closepopup(window)
+		else
+			openpopup(popup)
+		end
+	end)
+
+	return popup
 end
 
 -- makes a frame slightly darker towards the bottom
@@ -642,10 +694,56 @@ function toggleclass:set(value)
 	end
 end
 
+local drag
+
+local function stopdrag()
+	local stopped = drag
+	if stopped then
+		drag = nil
+		stopped.stop()
+	end
+end
+
+-- calls move with the pointer's position every frame until it's released, then calls stop
+local function startdrag(input, move, stop)
+	stopdrag()
+	drag = { input = input, move = move, stop = stop }
+end
+
+connect(runservice.RenderStepped, function()
+	if not drag then
+		return
+	end
+
+	if not library.open then
+		stopdrag()
+		return
+	end
+
+	if drag.input.UserInputType == Enum.UserInputType.Touch then
+		drag.move(drag.input.Position)
+	else
+		-- the mouse location counts from the top of the screen, positions of frames from below the topbar
+		drag.move(userinputservice:GetMouseLocation() - guiservice:GetGuiInset())
+	end
+end)
+
+connect(userinputservice.InputEnded, function(input)
+	if drag and (input == drag.input or input.UserInputType == drag.input.UserInputType) then
+		stopdrag()
+	end
+end)
+
+connect(userinputservice.WindowFocusReleased, stopdrag)
+
+-- how far a position is across a frame, from 0 to 1 on each axis
+local function getfraction(frame, position)
+	local offset = Vector2.new(position.X, position.Y) - frame.AbsolutePosition
+	return math.clamp(offset.X / frame.AbsoluteSize.X, 0, 1), math.clamp(offset.Y / frame.AbsoluteSize.Y, 0, 1)
+end
+
 local sliderclass = {}
 sliderclass.__index = sliderclass
-
-local draggedslider, sliderinput
 
 local function updateslider(slider, info)
 	local fullness = (slider.value - slider.min) / (slider.max - slider.min)
@@ -672,49 +770,52 @@ function sliderclass:set(value)
 end
 
 local function updatesliderhover(slider)
-	local islit = slider.hovered or draggedslider == slider
+	local islit = slider.hovered or slider.dragged
 	animate(slider.barborder, hovertween, {
 		BackgroundColor3 = library.theme[islit and "accent" or "border"],
 	})
 	fadetext(slider.label, islit and "text" or "textdim")
 end
 
-local function stopslider()
-	local slider = draggedslider
-	if slider then
-		draggedslider, sliderinput = nil, nil
-		updatesliderhover(slider)
+local pickerclass = {}
+pickerclass.__index = pickerclass
+
+local function updatepicker(picker)
+	local hue, saturation, brightness = picker.hue, picker.saturation, picker.brightness
+
+	picker.swatch.BackgroundColor3 = picker.color
+	picker.swatch.BackgroundTransparency = 1 - picker.alpha
+	picker.square.BackgroundColor3 = Color3.fromHSV(hue, 1, 1)
+	picker.alphafill.BackgroundColor3 = picker.color
+
+	picker.squaremarker.Position = UDim2.fromScale(saturation, 1 - brightness)
+	picker.huemarker.Position = UDim2.fromScale(0.5, hue)
+	picker.alphamarker.Position = UDim2.fromScale(picker.alpha, 0.5)
+end
+
+-- hue is kept apart from the color, because grays and black don't have one
+local function setpicker(picker, hue, saturation, brightness, alpha)
+	local color = Color3.fromHSV(hue, saturation, brightness)
+	local ischanged = color ~= picker.color or alpha ~= picker.alpha
+
+	picker.hue, picker.saturation, picker.brightness = hue, saturation, brightness
+	picker.color, picker.alpha = color, alpha
+	updatepicker(picker)
+
+	if ischanged and picker.callback then
+		task.spawn(picker.callback, color, alpha)
 	end
 end
 
--- follows the pointer once per frame, also when it leaves the bar
-connect(runservice.RenderStepped, function()
-	if not draggedslider then
-		return
+-- alpha goes from 0, invisible, to 1, solid
+function pickerclass:set(color, alpha)
+	local hue, saturation, brightness = color:ToHSV()
+	if saturation == 0 then
+		hue = self.hue
 	end
 
-	if not library.open then
-		stopslider()
-		return
-	end
-
-	local x = userinputservice:GetMouseLocation().X
-	if sliderinput.UserInputType == Enum.UserInputType.Touch then
-		x = sliderinput.Position.X
-	end
-
-	local slider, track = draggedslider, draggedslider.track
-	local fullness = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
-	slider:set(slider.min + (slider.max - slider.min) * fullness)
-end)
-
-connect(userinputservice.InputEnded, function(input)
-	if draggedslider and (input == sliderinput or input.UserInputType == sliderinput.UserInputType) then
-		stopslider()
-	end
-end)
-
-connect(userinputservice.WindowFocusReleased, stopslider)
+	setpicker(self, hue, saturation, brightness, math.clamp(alpha or self.alpha, 0, 1))
+end
 
 local sectionclass = {}
 sectionclass.__index = sectionclass
@@ -853,13 +954,202 @@ function sectionclass:slider(options)
 		slider.hovered = ishovered
 		updatesliderhover(slider)
 	end, function(input)
-		draggedslider, sliderinput = slider, input
+		slider.dragged = true
 		updatesliderhover(slider)
+
+		startdrag(input, function(position)
+			slider:set(min + (max - min) * getfraction(track, position))
+		end, function()
+			slider.dragged = false
+			updatesliderhover(slider)
+		end)
 	end)
 
 	slider:set(options.default or min)
 	slider.callback = options.callback -- added last so the default doesn't call it
 	return slider
+end
+
+-- a checkerboard that shows through see-through colors
+local function createchecker(parent, width, height, cellsize)
+	parent.BackgroundColor3 = library.theme.checkerlight
+
+	for y = 0, height - 1, cellsize do
+		for x = (y / cellsize) % 2 * cellsize, width - 1, cellsize * 2 do
+			create("Frame", {
+				Name = "cell",
+				BackgroundColor3 = library.theme.checkerdark,
+				BorderSizePixel = 0,
+				Position = UDim2.fromOffset(x, y),
+				Size = UDim2.fromOffset(math.min(cellsize, width - x), math.min(cellsize, height - y)),
+				Parent = parent,
+			})
+		end
+	end
+end
+
+-- a bordered part of a color picker that calls move(x, y) from 0 to 1 while it's dragged
+local function createpickerarea(picker, name, x, y, width, height, move)
+	local frame = create("Frame", {
+		Name = name,
+		Active = true,
+		BackgroundColor3 = library.theme.outline,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(x, y),
+		Size = UDim2.fromOffset(width, height),
+		Parent = picker.popup.content,
+	})
+	local border = createlayer(frame, "border", 1)
+	local area = createlayer(border, "surface", 1)
+
+	local ishovered, isdragged = false, false
+	local function updateborder()
+		animate(border, hovertween, {
+			BackgroundColor3 = library.theme[(ishovered or isdragged) and "accent" or "border"],
+		})
+	end
+
+	makepressable(picker.window, frame, function(hovered)
+		ishovered = hovered
+		updateborder()
+	end, function(input)
+		isdragged = true
+		updateborder()
+
+		startdrag(input, function(position)
+			move(getfraction(area, position))
+		end, function()
+			isdragged = false
+			updateborder()
+		end)
+	end)
+
+	return area
+end
+
+-- a frame that covers all of its parent and fades out in one direction
+local function createfade(parent, color, rotation, from, to)
+	local fade = create("Frame", {
+		Name = "fade",
+		BackgroundColor3 = color,
+		BorderSizePixel = 0,
+		Size = UDim2.fromScale(1, 1),
+		Parent = parent,
+	})
+	create("UIGradient", {
+		Rotation = rotation,
+		Transparency = NumberSequence.new(from, to),
+		Parent = fade,
+	})
+	return fade
+end
+
+-- a white mark with a dark outline
+local function createmarker(parent, size)
+	local marker = create("Frame", {
+		Name = "marker",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundColor3 = library.theme.outline,
+		BorderSizePixel = 0,
+		Size = size,
+		ZIndex = 2,
+		Parent = parent,
+	})
+	createlayer(marker, "shine", 1)
+	return marker
+end
+
+-- adds a color swatch that opens a color picker
+-- options are name, default, alpha and callback, which gets the color and alpha
+function sectionclass:colorpicker(options)
+	if self.ispopup then
+		error("a color picker can't be inside a settings popup", 2)
+	end
+
+	local row = createrow(self, options.name, rowheight)
+	row.Active = true
+
+	local label = createlabel(row, options.name, "textdim")
+	label.Position = UDim2.fromOffset(0, -1)
+	label.Size = UDim2.new(1, -swatchwidth - 6, 1, 0)
+
+	local swatchframe = create("Frame", {
+		Name = "swatch",
+		AnchorPoint = Vector2.new(1, 0),
+		BackgroundColor3 = library.theme.outline,
+		BorderSizePixel = 0,
+		Position = UDim2.new(1, 0, 0, (rowheight - boxsize) / 2),
+		Size = UDim2.fromOffset(swatchwidth, boxsize),
+		Parent = row,
+	})
+	local swatchborder = createlayer(swatchframe, "border", 1)
+	local swatcharea = createlayer(swatchborder, "surface", 1)
+	createchecker(swatcharea, swatchwidth - 4, boxsize - 4, 4)
+	local swatch = createlayer(swatcharea, "accent", 0)
+	addshade(swatch)
+
+	-- a square for saturation and brightness, hue on its right and alpha below both
+	local width = popupwidth - pickerpadding * 2
+	local squaresize = width - pickerpadding - pickerbarsize
+	local alphatop = pickerpadding * 2 + squaresize
+
+	local picker = setmetatable({
+		window = self.window,
+		hue = 0,
+		alpha = 1,
+		swatch = swatch,
+	}, pickerclass)
+	picker.popup = createpopup(self.window, row, alphatop + pickerbarsize + pickerpadding, function(islit)
+		animate(swatchborder, hovertween, {
+			BackgroundColor3 = library.theme[islit and "accent" or "border"],
+		})
+		fadetext(label, islit and "text" or "textdim")
+	end)
+
+	picker.square = createpickerarea(
+		picker,
+		"square",
+		pickerpadding,
+		pickerpadding,
+		squaresize,
+		squaresize,
+		function(x, y)
+			setpicker(picker, picker.hue, x, 1 - y, picker.alpha)
+		end
+	)
+	createfade(picker.square, Color3.new(1, 1, 1), 0, 0, 1)
+	createfade(picker.square, Color3.new(0, 0, 0), 90, 1, 0)
+	picker.squaremarker = createmarker(picker.square, UDim2.fromOffset(6, 6))
+
+	local huearea = createpickerarea(
+		picker,
+		"hue",
+		pickerpadding * 2 + squaresize,
+		pickerpadding,
+		pickerbarsize,
+		squaresize,
+		function(_, y)
+			setpicker(picker, y, picker.saturation, picker.brightness, picker.alpha)
+		end
+	)
+	local hues = {}
+	for step = 0, 6 do
+		hues[step + 1] = ColorSequenceKeypoint.new(step / 6, Color3.fromHSV(step / 6, 1, 1))
+	end
+	huearea.BackgroundColor3 = Color3.new(1, 1, 1)
+	create("UIGradient", { Color = ColorSequence.new(hues), Rotation = 90, Parent = huearea })
+	picker.huemarker = createmarker(huearea, UDim2.new(1, 2, 0, 4))
+
+	local alphaarea = createpickerarea(picker, "alpha", pickerpadding, alphatop, width, pickerbarsize, function(x)
+		setpicker(picker, picker.hue, picker.saturation, picker.brightness, x)
+	end)
+	createchecker(alphaarea, width - 4, pickerbarsize - 4, 5)
+	picker.alphafill = createfade(alphaarea, Color3.new(1, 1, 1), 0, 1, 0)
+	picker.alphamarker = createmarker(alphaarea, UDim2.new(0, 4, 1, 2))
+
+	picker:set(options.default or Color3.new(1, 1, 1), options.alpha)
+	picker.callback = options.callback -- added last so the default doesn't call it
+	return picker
 end
 
 local function createbutton(window, row, options, index, count)
@@ -990,59 +1280,23 @@ function toggleclass:settings()
 		Size = UDim2.fromOffset(cogsize, cogsize),
 		Parent = button,
 	})
-	local clip = create("Frame", {
-		Name = "popup",
-		Active = true,
-		BackgroundColor3 = library.theme.outline,
-		BorderSizePixel = 0,
-		ClipsDescendants = true,
-		Size = UDim2.fromOffset(popupwidth, 0),
-		Visible = false,
-		ZIndex = 20,
-		Parent = window.frame,
-	})
-
-	createlayer(createlayer(clip, "border", 1), "section", 1)
+	local popup = createpopup(window, button, popuppadding * 2, function(islit, isopen)
+		icon.ImageColor3 = library.theme[isopen and "accent" or islit and "text" or "textdim"]
+	end)
+	self.popup = popup
 
 	-- holds options like a section, without the box and title
-	local options = create("Frame", {
-		Name = "options",
-		BackgroundTransparency = 1,
-		Size = UDim2.new(1, 0, 0, popuppadding * 2),
-		Parent = clip,
-	})
-	local section = setmetatable({
+	popup.section = setmetatable({
 		window = window,
-		frame = options,
-		body = options,
+		frame = popup.content,
+		body = popup.content,
 		top = popuppadding,
 		bottom = popuppadding,
 		height = 0,
 		ispopup = true,
 	}, sectionclass)
 
-	local popup = {
-		window = window,
-		section = section,
-		button = button,
-		icon = icon,
-		clip = clip,
-		hovered = false,
-	}
-	self.popup = popup
-
-	makepressable(window, button, function(ishovered)
-		popup.hovered = ishovered
-		updatecog(popup)
-	end, function()
-		if window.popup == popup then
-			closepopup(window)
-		else
-			openpopup(popup)
-		end
-	end)
-
-	return section
+	return popup.section
 end
 
 local tabclass = {}
@@ -1401,7 +1655,7 @@ function library:window(options)
 
 	makedraggable(window)
 
-	-- pressing anywhere else closes the open popup, its cog handles its own presses
+	-- pressing anywhere else closes the open popup, its button handles its own presses
 	connect(userinputservice.InputBegan, function(input)
 		local popup = window.popup
 		if popup and ispressed(input) and not isinpopup(window, input.Position) then

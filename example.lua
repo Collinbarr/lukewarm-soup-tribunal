@@ -51,6 +51,14 @@ for _, tab in { combat, render, environment, character } do
 			print("speed is", value)
 		end,
 	})
+	right:colorpicker({
+		name = "color",
+		default = Color3.fromRGB(142, 148, 235),
+		alpha = 0.8, -- 0 is invisible, 1 is solid
+		callback = function(color, alpha)
+			print("color is", color, "alpha is", alpha)
+		end,
+	})
 
 	local function press(name)
 		return function()
