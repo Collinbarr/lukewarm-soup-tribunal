@@ -46,6 +46,8 @@ local contentpadding = 8 -- space inside the content area
 local tabtextpadding = 8 -- space on each side of a tab's text
 local tabheight = 22
 local tabtextsize = 14
+local subtabbarheight = 26
+local subtabtextsize = 14
 local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local shimmertween = TweenInfo.new(2.4, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1)
 
@@ -183,6 +185,24 @@ local function isinside(instance, position)
 		and position.Y < corner.Y + size.Y
 end
 
+local function istabpressed(window, position)
+	for _, tab in window.tabs do
+		if isinside(tab.button, position) then
+			return true
+		end
+	end
+
+	if window.selected then
+		for _, subtab in window.selected.tabs do
+			if isinside(subtab.button, position) then
+				return true
+			end
+		end
+	end
+
+	return false
+end
+
 local function makedraggable(window)
 	local gui, frame = window.gui, window.frame
 	local draginput, dragstart, framestart
@@ -205,7 +225,7 @@ local function makedraggable(window)
 		end
 
 		-- pressing a tab should switch tabs, not drag the window
-		if window.tabbar.Visible and isinside(window.tabbar, input.Position) then
+		if istabpressed(window, input.Position) then
 			return
 		end
 
@@ -246,23 +266,36 @@ end
 local windowclass = {}
 windowclass.__index = windowclass
 
--- sizes each tab to its text and packs them against the right side of the title bar
-local function layouttabs(window)
+local tabclass = {}
+tabclass.__index = tabclass
+
+-- lines tabs up from left to right, each as wide as its text, and returns the total width
+local function packtabs(tabs)
 	local width = 0
 
-	for _, tab in window.tabs do
+	for _, tab in tabs do
 		local tabwidth = math.ceil(tab.label.TextBounds.X) + tabtextpadding * 2
 		tab.button.Position = UDim2.fromOffset(width, 0)
 		tab.button.Size = UDim2.new(0, tabwidth, 1, 0)
 		width = width + tabwidth
 	end
 
+	return width
+end
+
+-- keeps the main tabs against the right side of the title bar
+local function layouttabs(window)
+	local width = packtabs(window.tabs)
 	window.tabbar.Position = UDim2.new(1, -width, 0, accentheight + (titleheight - tabheight) / 2)
 	window.tabbar.Size = UDim2.fromOffset(width, tabheight)
 end
 
+local function layoutsubtabs(tab)
+	packtabs(tab.tabs)
+end
+
 local function updatetab(tab)
-	local isselected = tab.window.selected == tab
+	local isselected = tab.owner.selected == tab
 	local color = library.theme.textdim
 
 	if isselected then
@@ -272,21 +305,27 @@ local function updatetab(tab)
 	end
 
 	tab.page.Visible = isselected
+	if tab.subtabbar then
+		tab.subtabbar.Visible = isselected
+	end
+
 	tweenservice:Create(tab.label, hovertween, { TextColor3 = color }):Play()
 end
 
--- adds a tab to the bar, put its elements inside the returned tab.page
-function windowclass:tab(name)
+-- owner is the window for main tabs and the parent tab for subtabs
+local function createtab(owner, name, textsize, bar, pageparent, layout)
 	-- plain frames instead of buttons, because buttons switch the cursor to a hand
 	local button = create("Frame", {
 		Name = name,
 		Active = true,
 		BackgroundTransparency = 1,
-		Parent = self.tabbar,
+		Parent = bar,
 	})
-	local tab = {
-		window = self,
+
+	local tab = setmetatable({
+		owner = owner,
 		name = name,
+		tabs = {},
 		button = button,
 		hovered = false,
 		label = create("TextLabel", {
@@ -296,7 +335,7 @@ function windowclass:tab(name)
 			Size = UDim2.fromScale(1, 1),
 			Text = name,
 			TextColor3 = library.theme.textdim,
-			TextSize = tabtextsize,
+			TextSize = textsize,
 			TextStrokeColor3 = library.theme.outline,
 			TextStrokeTransparency = 0.5,
 			Parent = button,
@@ -306,20 +345,10 @@ function windowclass:tab(name)
 			BackgroundTransparency = 1,
 			Size = UDim2.fromScale(1, 1),
 			Visible = false,
-			Parent = self.content,
+			Parent = pageparent,
 		}),
-	}
-	self.tabs[#self.tabs + 1] = tab
-
-	function tab:select()
-		local previous = self.window.selected
-		self.window.selected = self
-
-		if previous and previous ~= self then
-			updatetab(previous)
-		end
-		updatetab(self)
-	end
+	}, tabclass)
+	owner.tabs[#owner.tabs + 1] = tab
 
 	connect(button.InputBegan, function(input)
 		if input.UserInputType == Enum.UserInputType.MouseMovement then
@@ -337,17 +366,68 @@ function windowclass:tab(name)
 		end
 	end)
 
-	if #self.tabs == 1 then
-		self.tabbar.Visible = true
+	-- the text changes width once its font has loaded
+	connect(tab.label:GetPropertyChangedSignal("TextBounds"), function()
+		layout(owner)
+	end)
+
+	if #owner.tabs == 1 then
 		tab:select()
 	end
 
-	-- the text changes width once its font has loaded
-	connect(tab.label:GetPropertyChangedSignal("TextBounds"), function()
-		layouttabs(self)
-	end)
+	layout(owner)
+	return tab
+end
 
-	layouttabs(self)
+function tabclass:select()
+	local previous = self.owner.selected
+	self.owner.selected = self
+
+	if previous and previous ~= self then
+		updatetab(previous)
+	end
+	updatetab(self)
+end
+
+-- adds a subtab to this tab, put its elements inside the returned subtab.page
+function tabclass:subtab(name)
+	if not self.window then
+		error("a subtab can't have its own subtabs", 2)
+	end
+
+	if not self.subtabbar then
+		self.subtabbar = create("Frame", {
+			Name = "subtabbar",
+			BackgroundColor3 = library.theme.surface,
+			BorderSizePixel = 0,
+			Size = UDim2.new(1, 0, 0, subtabbarheight),
+			Visible = self.window.selected == self,
+			Parent = self.window.contentwell,
+		})
+		create("Frame", {
+			Name = "line",
+			BackgroundColor3 = library.theme.border,
+			BorderSizePixel = 0,
+			Position = UDim2.new(0, 0, 1, -1),
+			Size = UDim2.new(1, 0, 0, 1),
+			Parent = self.subtabbar,
+		})
+
+		-- make room for the bar above the page
+		self.page.Position = UDim2.fromOffset(0, subtabbarheight)
+		self.page.Size = UDim2.new(1, 0, 1, -subtabbarheight)
+	end
+
+	return createtab(self, name, subtabtextsize, self.subtabbar, self.page, layoutsubtabs)
+end
+
+local windowclass = {}
+windowclass.__index = windowclass
+
+-- adds a tab to the title bar, put its elements inside the returned tab.page
+function windowclass:tab(name)
+	local tab = createtab(self, name, tabtextsize, self.tabbar, self.content, layouttabs)
+	tab.window = self
 	return tab
 end
 
@@ -435,7 +515,6 @@ function library:window(options)
 	local tabbar = create("Frame", {
 		Name = "tabbar",
 		BackgroundTransparency = 1,
-		Visible = false,
 		Parent = surface,
 	})
 
@@ -443,6 +522,7 @@ function library:window(options)
 		gui = gui,
 		tabs = {},
 		tabbar = tabbar,
+		contentwell = contentwell,
 		frame = frame,
 		title = title,
 		content = content,
