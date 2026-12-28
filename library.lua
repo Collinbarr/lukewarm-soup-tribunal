@@ -47,7 +47,7 @@ local fonturl =
 	"https://raw.githubusercontent.com/AllskyTeam/allsky/c8b8ab092956905802d29df683b117d0340a10ec/config_repo/overlay/system_fonts/"
 
 local repourl = "https://raw.githubusercontent.com/Collinbarr/lukewarm-soup-tribunal/main/assets/"
-local cogid = "rbxassetid://132281359636716" -- used when the file can't be downloaded
+local cogid = "rbxassetid://108170241681683" -- used when the file can't be downloaded
 
 local textsize = 14
 local accentheight = 2
@@ -61,10 +61,10 @@ local subtabareaheight = 36
 local contentpadding = 8
 local rowheight = 18
 local boxsize = 11
-local cogsize = 14
-local popupwidth = 172
-local popuppadding = 6
-local popuptop = 12 -- more space at the top, the section title sticks out into it
+local cogsize = 12 -- the same size as the image, scaling it would blur it
+local popupwidth = 150
+local popuppadding = 5
+local popupgap = 4
 local sectionpadding = 8
 local sectiontop = 10 -- space above the first row, leaves room for the section title
 local shinewidth = 180
@@ -128,7 +128,7 @@ library.font = Font.new(fontfamily, Enum.FontWeight.Regular)
 library.boldfont = Font.new(fontfamily, Enum.FontWeight.Bold)
 
 local iscogloaded, cogimage = pcall(function()
-	return getcustomasset(getasset(repourl, "cog.png", "\137PNG"))
+	return getcustomasset(getasset(repourl, "settings.png", "\137PNG"))
 end)
 if not iscogloaded then
 	cogimage = cogid
@@ -551,7 +551,7 @@ local function updatecog(popup)
 	local isopen = popup.window.popup == popup
 	animate(popup.icon, slidetween, {
 		ImageColor3 = library.theme[isopen and "accent" or popup.hovered and "text" or "textdim"],
-		Rotation = isopen and 90 or 0,
+		Rotation = isopen and 180 or 0,
 	})
 end
 
@@ -572,17 +572,20 @@ local function closepopup(window)
 	end)
 end
 
--- unrolls the popup under its cog, or over it when there's no room below
+-- unrolls the popup from the top right of its cog, or the top left when it would leave the screen
 local function layoutpopup(popup)
-	local frame = popup.window.frame
-	local corner = popup.button.AbsolutePosition - frame.AbsolutePosition
-	local height = popuptop + popup.section.frame.Size.Y.Offset + popuppadding
-	local y = corner.Y + rowheight + 2
-	if y + height > frame.AbsoluteSize.Y then
-		y = corner.Y - height - 2
+	local screen = popup.window.frame:FindFirstAncestorOfClass("ScreenGui").AbsoluteSize
+	local corner = popup.button.AbsolutePosition
+	local height = popup.section.frame.Size.Y.Offset
+
+	local x = corner.X + rowheight + popupgap
+	if x + popupwidth > screen.X then
+		x = corner.X - popupgap - popupwidth
 	end
 
-	popup.clip.Position = UDim2.fromOffset(math.max(corner.X + rowheight - popupwidth, 0), y)
+	-- the first option lines up with the toggle
+	local offset = Vector2.new(x, corner.Y - popuppadding) - popup.window.frame.AbsolutePosition
+	popup.clip.Position = UDim2.fromOffset(offset.X, offset.Y)
 	animate(popup.clip, slidetween, { Size = UDim2.fromOffset(popupwidth, height) })
 end
 
@@ -630,12 +633,12 @@ function sectionclass:toggle(options)
 		Name = options.name,
 		Active = true,
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(sectionpadding, sectiontop + self.rows * rowheight),
+		Position = UDim2.fromOffset(sectionpadding, self.top + self.rows * rowheight),
 		Size = UDim2.new(1, -sectionpadding * 2, 0, rowheight),
 		Parent = self.body,
 	})
 	self.rows = self.rows + 1
-	self.frame.Size = UDim2.new(1, 0, 0, sectiontop + self.rows * rowheight + sectionpadding)
+	self.frame.Size = UDim2.new(1, 0, 0, self.top + self.rows * rowheight + self.bottom)
 
 	local popup = self.window.popup
 	if popup and popup.section == self then
@@ -733,6 +736,8 @@ local function createsection(window, parent, name)
 		window = window,
 		frame = frame,
 		body = body,
+		top = sectiontop,
+		bottom = sectionpadding,
 		rows = 0,
 	}, sectionclass)
 end
@@ -779,17 +784,24 @@ function toggleclass:settings()
 		Parent = window.frame,
 	})
 
-	createlayer(createlayer(clip, "border", 1), "well", 1)
+	createlayer(createlayer(clip, "border", 1), "section", 1)
 
-	local holder = create("Frame", {
+	-- holds options like a section, without the box and title
+	local options = create("Frame", {
 		Name = "options",
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(popuppadding, popuptop),
-		Size = UDim2.new(1, -popuppadding * 2, 1, 0),
+		Size = UDim2.new(1, 0, 0, popuppadding * 2),
 		Parent = clip,
 	})
-	local section = createsection(window, holder, self.row.Name)
-	section.ispopup = true
+	local section = setmetatable({
+		window = window,
+		frame = options,
+		body = options,
+		top = popuppadding,
+		bottom = popuppadding,
+		rows = 0,
+		ispopup = true,
+	}, sectionclass)
 
 	local popup = {
 		window = window,
