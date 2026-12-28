@@ -60,6 +60,8 @@ local sectionpadding = 8
 local sectiontop = 10 -- space above the first row, leaves room for the section title
 local shinewidth = 180
 local shineglow = 12 -- how far the glow reaches above and below the accent bar
+local sectionshinewidth = 100
+local sectionshineglow = 6
 local shinetween = TweenInfo.new(4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, false, 1)
 local opentween = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local pagetween = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
@@ -389,6 +391,84 @@ local function makepressable(window, frame, onhover, onpress)
 	end)
 end
 
+-- a bell curve, so a shine is strongest in the middle and has no visible ends
+local function getfalloff()
+	local keypoints = {}
+	for step = 0, 16 do
+		local distance = (step - 8) / 8
+		local brightness = math.exp(-5 * distance ^ 2) * (1 - distance ^ 2)
+		keypoints[#keypoints + 1] = NumberSequenceKeypoint.new(step / 16, 1 - brightness)
+	end
+	return NumberSequence.new(keypoints)
+end
+
+local shinefalloff = getfalloff()
+
+-- a white glint that slowly crosses an accent bar and lights up the area around it
+-- the glow is made of 1px rows that get shorter and fainter further from the bar
+local function createshine(bar, width, reach)
+	local clip = create("Frame", {
+		Name = "shine",
+		BackgroundTransparency = 1,
+		ClipsDescendants = true,
+		Position = UDim2.fromOffset(0, -reach),
+		Size = UDim2.new(1, 0, 1, reach * 2),
+		Parent = bar,
+	})
+	local glint = create("Frame", {
+		Name = "glint",
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(-width, 0),
+		Size = UDim2.new(0, width, 1, 0),
+		Parent = clip,
+	})
+
+	local function addlight(color, y, lightwidth, height, brightness)
+		local light = create("Frame", {
+			Name = color,
+			BackgroundColor3 = library.theme[color],
+			BackgroundTransparency = 1 - brightness,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset((width - lightwidth) / 2, y),
+			Size = UDim2.fromOffset(lightwidth, height),
+			Parent = glint,
+		})
+		create("UIGradient", { Transparency = shinefalloff, Parent = light })
+	end
+
+	for distance = 1, reach do
+		local strength = 1 - distance / (reach + 1)
+		local lightwidth = math.floor(width * (0.4 + strength * 0.4) / 2) * 2
+		local brightness = 0.6 * strength ^ 2
+		addlight("glow", reach - distance, lightwidth, 1, brightness)
+		addlight("glow", reach + accentheight - 1 + distance, lightwidth, 1, brightness)
+	end
+	addlight("glow", reach, width, accentheight, 1)
+	addlight("shine", reach, width * 0.6, accentheight, 1)
+
+	animate(glint, shinetween, { Position = UDim2.fromScale(1, 0) })
+end
+
+-- the same shine for text, a glowing white copy on top that only shows where the light is
+local function createtextshine(label, text)
+	local copy = createlabel(label, text, "shine")
+	copy.Name = "shine"
+	copy.FontFace = label.FontFace
+
+	local stroke = copy:FindFirstChildOfClass("UIStroke")
+	stroke.Color = library.theme.glow
+	stroke.Transparency = 0.45
+
+	for _, target in { copy, stroke } do
+		local gradient = create("UIGradient", {
+			Offset = Vector2.new(-1, 0),
+			Transparency = shinefalloff,
+			Parent = target,
+		})
+		animate(gradient, shinetween, { Offset = Vector2.new(1, 0) })
+	end
+end
+
 local toggleclass = {}
 toggleclass.__index = toggleclass
 
@@ -454,7 +534,7 @@ function sectionclass:toggle(options)
 	})
 
 	local label = createlabel(row, options.name, "textdim")
-	label.Position = UDim2.fromOffset(boxsize + 6, 0)
+	label.Position = UDim2.fromOffset(boxsize + 6, -1)
 	label.Size = UDim2.new(1, -boxsize - 6, 1, 0)
 
 	local toggle = setmetatable({
@@ -702,7 +782,7 @@ function tabclass:section(name, side)
 	})
 	local body = createlayer(createlayer(frame, "border", 1), "section", 1)
 
-	create("Frame", {
+	local bar = create("Frame", {
 		Name = "accent",
 		BackgroundColor3 = library.theme.accent,
 		BorderSizePixel = 0,
@@ -711,6 +791,8 @@ function tabclass:section(name, side)
 		ZIndex = 2,
 		Parent = frame,
 	})
+
+	createshine(bar, sectionshinewidth, sectionshineglow)
 
 	-- only as tall as the line, so it cuts a gap in it while the text overflows above and below
 	local title = createlabel(frame, name, "text")
@@ -735,60 +817,6 @@ function tabclass:section(name, side)
 		body = body,
 		rows = 0,
 	}, sectionclass)
-end
-
--- a white glint that slowly crosses the accent bar and lights up the area around it
--- the glow is made of 1px rows that get shorter and fainter further from the bar
-local function createshine(parent)
-	local clip = create("Frame", {
-		Name = "shine",
-		BackgroundTransparency = 1,
-		ClipsDescendants = true,
-		Position = UDim2.fromOffset(0, -shineglow),
-		Size = UDim2.new(1, 0, 0, accentheight + shineglow * 2),
-		Parent = parent,
-	})
-	local glint = create("Frame", {
-		Name = "glint",
-		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(-shinewidth, 0),
-		Size = UDim2.new(0, shinewidth, 1, 0),
-		Parent = clip,
-	})
-
-	-- a bell curve, so the light is strongest in the middle and has no visible ends
-	local keypoints = {}
-	for step = 0, 16 do
-		local distance = (step - 8) / 8
-		local brightness = math.exp(-5 * distance ^ 2) * (1 - distance ^ 2)
-		keypoints[#keypoints + 1] = NumberSequenceKeypoint.new(step / 16, 1 - brightness)
-	end
-	local falloff = NumberSequence.new(keypoints)
-
-	local function addlight(color, y, width, height, brightness)
-		local light = create("Frame", {
-			Name = color,
-			BackgroundColor3 = library.theme[color],
-			BackgroundTransparency = 1 - brightness,
-			BorderSizePixel = 0,
-			Position = UDim2.fromOffset((shinewidth - width) / 2, y),
-			Size = UDim2.fromOffset(width, height),
-			Parent = glint,
-		})
-		create("UIGradient", { Transparency = falloff, Parent = light })
-	end
-
-	for distance = 1, shineglow do
-		local strength = 1 - distance / (shineglow + 1)
-		local width = math.floor(shinewidth * (0.4 + strength * 0.4) / 2) * 2
-		local brightness = 0.6 * strength ^ 2
-		addlight("glow", shineglow - distance, width, 1, brightness)
-		addlight("glow", shineglow + accentheight - 1 + distance, width, 1, brightness)
-	end
-	addlight("glow", shineglow, shinewidth, accentheight, 1)
-	addlight("shine", shineglow, shinewidth * 0.6, accentheight, 1)
-
-	animate(glint, shinetween, { Position = UDim2.fromScale(1, 0) })
 end
 
 local windowclass = {}
@@ -869,28 +897,27 @@ function library:window(options)
 
 	local surface = createlayer(createlayer(frame, "border", 1), "surface", 1)
 
-	create("Frame", {
+	local bar = create("Frame", {
 		Name = "accent",
 		BackgroundColor3 = theme.accent,
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, accentheight),
 		Parent = surface,
 	})
-	createshine(surface)
+	createshine(bar, shinewidth, shineglow)
 
 	-- the second half of the title uses the accent color
+	local firsthalf = options.title or "spectral"
+	local secondhalf = options.accenttitle or "scripts"
 	local title = createlabel(surface, "", "text")
 	title.Name = "title"
+	title.AutomaticSize = Enum.AutomaticSize.X
 	title.FontFace = library.boldfont
 	title.Position = UDim2.fromOffset(edge, accentheight)
 	title.RichText = true
-	title.Size = UDim2.new(1, -edge * 2, 0, headerheight)
-	title.Text = string.format(
-		'%s<font color="#%s">%s</font>',
-		options.title or "spectral",
-		theme.accent:ToHex(),
-		options.accenttitle or "scripts"
-	)
+	title.Size = UDim2.fromOffset(0, headerheight)
+	title.Text = string.format('%s<font color="#%s">%s</font>', firsthalf, theme.accent:ToHex(), secondhalf)
+	createtextshine(title, firsthalf .. secondhalf)
 
 	local panel = createlayer(surface, "border", edge, accentheight + headerheight, edge, edge)
 	local background = createlayer(createlayer(panel, "outline", 1), "sidebar", 1)
