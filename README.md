@@ -26,7 +26,7 @@ section:toggle({ name = "option", default = true, callback = print })
 - `section:label("text")` adds a line of text, `label:set("text")` changes it
 - `toggle:settings()` puts three dots on the right of a toggle, they open a popup you add options to like a section: `toggle:settings():toggle({ name = "setting" })`
 - `toggle:children()` returns a section for options that belong to a toggle: `toggle:children():slider({ name = "amount" })`. they're under it, joined by lines, and fold away while it's off. `toggle:children({ always = true })` keeps them visible, and children can have their own children
-- `subtab:espmenu({ name, color })` fills a tab or subtab with an esp preview and the options that change it. it's only the preview and the options, your script draws the real esp with the values in `library.options`. `section:esppreview({ name, distance, item, health, color })` adds only the preview, change it with `:setpart("box", true)`, `:setcolor("box", color)`, `:setboxstyle("corners")` and `:setenabled(false)`
+- `subtab:espmenu({ name, color, distance, item, health })` fills a tab or subtab with esp options and shows what they look like on your avatar, in a panel next to the window. drag the model to turn it and the panel's edge to move it. it's only the preview and the options, your script draws the real esp with the values in `library.options`
 - right control shows or hides the ui, change it with `library.togglekey`
 - `library:toggle()` does the same from a script
 - `library:setshine(false)` turns off the moving shine, `library:setshineparts({ "accent bar", "title", "groupboxes", "overlays" })` chooses what has it
