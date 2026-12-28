@@ -29,6 +29,7 @@ local library = {
 	togglekey = Enum.KeyCode.RightControl,
 	overlays = {},
 	ismenuopen = guiservice.MenuIsOpen, -- roblox's escape menu, everything hides while it's open
+	unloadcallbacks = {},
 	options = {}, -- every option that's saved in configs, by where it is in the ui
 	theme = {
 		-- the colors of the default preset are added below
@@ -472,12 +473,32 @@ local function isshown(instance, root)
 	return true
 end
 
-local function isinpopup(window, position)
-	return window.popup ~= nil and isinside(window.popup.clip, position)
+-- popups can be opened from inside another one, popup.below is the one it was opened from
+-- returns the topmost open popup at a position
+local function getpopupat(window, position)
+	local popup = window.popup
+	while popup and not isinside(popup.clip, position) do
+		popup = popup.below
+	end
+	return popup
+end
+
+-- an open popup covers whatever is behind it
+local function iscovered(window, frame, position)
+	local popup = getpopupat(window, position)
+	return popup ~= nil and not frame:IsDescendantOf(popup.clip)
+end
+
+local function ispopupopen(popup)
+	local open = popup.window.popup
+	while open and open ~= popup do
+		open = open.below
+	end
+	return open ~= nil
 end
 
 local function iscontrolpressed(window, position)
-	if isinpopup(window, position) then
+	if getpopupat(window, position) then
 		return true
 	end
 
@@ -653,8 +674,7 @@ end
 -- plain frames are used for pressing because buttons switch the cursor to a hand
 local function listenpress(window, frame, onhover, onpress)
 	connect(frame.InputBegan, function(input)
-		-- an open popup covers whatever is behind it
-		if isinpopup(window, input.Position) and not frame:IsDescendantOf(window.popup.clip) then
+		if iscovered(window, frame, input.Position) then
 			return
 		end
 
@@ -771,25 +791,26 @@ local function createtextshine(label, text)
 end
 
 local function updatepopup(popup)
-	popup.update(popup.window.popup == popup or popup.hovered, popup.window.popup == popup)
+	local isopen = ispopupopen(popup)
+	popup.update(isopen or popup.hovered, isopen)
 end
 
-local function closepopup(window)
-	local popup = window.popup
-	if not popup then
-		return
+-- closes the open popups down to the one called keep, or all of them
+local function closepopup(window, keep)
+	while window.popup and window.popup ~= keep do
+		local popup = window.popup
+		window.popup = popup.below
+		popup.below = nil
+		updatepopup(popup)
+
+		local tween = animate(popup.clip, slidetween, { Size = UDim2.new(popup.clip.Size.X, UDim.new()) })
+		tween.Completed:Once(function(state)
+			if state == Enum.PlaybackState.Completed then
+				popup.clip.Visible = false
+				popup.clip.Parent = popup.window.storage
+			end
+		end)
 	end
-
-	window.popup = nil
-	updatepopup(popup)
-
-	local tween = animate(popup.clip, slidetween, { Size = UDim2.new(popup.clip.Size.X, UDim.new()) })
-	tween.Completed:Once(function(state)
-		if state == Enum.PlaybackState.Completed then
-			popup.clip.Visible = false
-			popup.clip.Parent = popup.window.storage
-		end
-	end)
 end
 
 -- unrolls the popup from the top right of its button, or the top left when it would leave the screen
@@ -801,7 +822,13 @@ local function layoutpopup(popup)
 	local corner = button.AbsolutePosition
 	local height = popup.content.Size.Y.Offset
 
-	local width, x, y = popupwidth, nil, nil
+	-- settings that don't fit scroll
+	if popup.scroll then
+		popup.scroll.CanvasSize = UDim2.fromOffset(0, height - 2) -- without its outline
+		height = math.min(height, 420, limit.Y - gui.AbsolutePosition.Y)
+	end
+
+	local width, x, y = popup.width or popupwidth, nil, nil
 	if popup.isdropdown then
 		width = popup.width or button.AbsoluteSize.X
 		x = corner.X + button.AbsoluteSize.X - width
@@ -825,8 +852,16 @@ local function layoutpopup(popup)
 end
 
 local function openpopup(popup)
-	closepopup(popup.window)
+	-- the ones it's inside of stay open
+	local below = popup.window.popup
+	while below and not popup.button:IsDescendantOf(below.clip) do
+		below = below.below
+	end
+	closepopup(popup.window, below)
+
+	popup.below = below
 	popup.window.popup = popup
+	popup.clip.ZIndex = below and below.clip.ZIndex + 1 or 20
 	popup.clip.Parent = popup.window.frame
 	popup.clip.Visible = true
 	updatepopup(popup)
@@ -866,8 +901,8 @@ local function createemptypopup(window, button, height, update)
 end
 
 local function togglepopup(popup)
-	if popup.window.popup == popup then
-		closepopup(popup.window)
+	if ispopupopen(popup) then
+		closepopup(popup.window, popup.below)
 	else
 		openpopup(popup)
 	end
@@ -876,8 +911,8 @@ end
 -- closes a frame later, so the press doesn't also reach what's behind the popup
 local function closepopupsoon(popup)
 	task.delay(0, function()
-		if popup.window.popup == popup then
-			closepopup(popup.window)
+		if ispopupopen(popup) then
+			closepopup(popup.window, popup.below)
 		end
 	end)
 end
@@ -947,11 +982,13 @@ end
 local function layoutsection(section, info)
 	local height, lastbranch = 0, 0
 	for _, row in section.rows do
-		change(row.frame, "Position", UDim2.fromOffset(section.left, section.top + height), info)
-		if row.branch then
-			lastbranch = section.top + height + row.branch
+		if not row.ishidden then
+			change(row.frame, "Position", UDim2.fromOffset(section.left, section.top + height), info)
+			if row.branch then
+				lastbranch = section.top + height + row.branch
+			end
+			height = height + row.height
 		end
-		height = height + row.height
 	end
 	section.height = height
 
@@ -979,9 +1016,8 @@ local function layoutsection(section, info)
 		change(section.frame, "Size", UDim2.new(1, 0, 0, section.top + height + section.bottom), info)
 	end
 
-	local popup = section.window.popup
-	if popup and popup.section == section then
-		layoutpopup(popup)
+	if section.popup and ispopupopen(section.popup) then
+		layoutpopup(section.popup)
 	end
 end
 
@@ -1019,7 +1055,7 @@ function toggleclass:set(value)
 			self.linkedhotkey:sync(value)
 		end
 		if self.childsection and not self.childsection.always then
-			closepopup(self.section.window) -- what it belongs to is about to move
+			closepopup(self.section.window, self.section.popup) -- what it belongs to is about to move
 			layoutsection(self.childsection, slidetween)
 		end
 	end
@@ -1797,7 +1833,7 @@ local function createmenu(window, row, items, update, canopen)
 	choice:setitems(items)
 
 	connect(row.InputBegan, function(input)
-		if input.UserInputType ~= Enum.UserInputType.MouseButton2 or isinpopup(window, input.Position) then
+		if input.UserInputType ~= Enum.UserInputType.MouseButton2 or iscovered(window, row, input.Position) then
 			return
 		end
 		if not canopen or canopen() then
@@ -1833,10 +1869,6 @@ end
 
 -- a box that unrolls a list of items, options are name, items, default, multi and callback
 function sectionclass:dropdown(options)
-	if self.ispopup then
-		error("a dropdown can't be inside a settings popup", 2)
-	end
-
 	local window = self.window
 	local frame, surface, light = createfield(self, options.name, fieldheight)
 	addshade(surface)
@@ -1891,7 +1923,7 @@ function sectionclass:dropdown(options)
 	function dropdown.onresize()
 		local rows = math.clamp(#dropdown.items, 1, dropdownrows)
 		popup.content.Size = UDim2.new(1, 0, 0, rows * rowheight + 4)
-		if window.popup == popup then
+		if ispopupopen(popup) then
 			layoutpopup(popup)
 		end
 	end
@@ -1910,10 +1942,16 @@ labelclass.__index = labelclass
 -- adds a line of text, label:set(text) changes it
 function sectionclass:label(text)
 	local row = createrow(self, "label", rowheight)
-	local label, settext = createscrolllabel(row, UDim2.new(), UDim2.fromScale(1, 1))
+	local textarea = create("Frame", { -- gets smaller when there are swatches next to it
+		Name = "text",
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+		Parent = row,
+	})
+	local label, settext = createscrolllabel(textarea, UDim2.new(), UDim2.fromScale(1, 1))
 	paint(label, "TextColor3", "textdim")
 	settext(text)
-	return setmetatable({ settext = settext }, labelclass)
+	return setmetatable({ name = text, settext = settext, section = self, holder = row, row = textarea }, labelclass)
 end
 
 function labelclass:set(text)
@@ -2208,7 +2246,7 @@ end
 -- the box fills with the accent color while the hotkey is active, like a toggle
 local function updatehotkey(hotkey)
 	local islistening = listening == hotkey
-	local isopen = hotkey.window.popup == hotkey.menu
+	local isopen = ispopupopen(hotkey.menu)
 	local islit = hotkey.hovered or islistening or isopen
 
 	hotkey.keylabel.Text = islistening and "..." or getkeyname(hotkey.key)
@@ -2630,8 +2668,7 @@ do
 			if not label then
 				return
 			end
-			local popup = section.window.popup
-			local islit = picker.popup.hovered or popup == picker.popup or popup == menu
+			local islit = picker.popup.hovered or ispopupopen(picker.popup) or menu and ispopupopen(menu)
 			fadetext(label, islit and "text" or "textdim")
 		end
 		picker.popup = createpopup(section.window, area, height, update)
@@ -2710,10 +2747,6 @@ do
 	-- options are name, default, alpha and callback, which gets the color and alpha
 	-- alpha = false leaves out the alpha bar
 	function sectionclass:colorpicker(options)
-		if self.ispopup then
-			error("a color picker can't be inside a settings popup", 2)
-		end
-
 		local row = createrow(self, options.name, rowheight)
 		row.Active = true
 
@@ -2724,13 +2757,10 @@ do
 	end
 
 	-- adds a color swatch to the right of the toggle, in the same row, and it can have more than one
+	-- labels can have them too
 	-- the options are the same as for a section's color picker, the name is only used in configs
 	function toggleclass:colorpicker(options)
 		local section = self.section
-		if section.ispopup then
-			error("a toggle in a settings popup can't have a color picker", 2)
-		end
-
 		local area = create("Frame", {
 			Name = "color",
 			Active = true,
@@ -2746,6 +2776,7 @@ do
 		pickeroptions.name = self.name .. "/" .. (pickeroptions.name or "color")
 		return createpicker(section, area, pickeroptions)
 	end
+	labelclass.colorpicker = toggleclass.colorpicker
 end
 
 local function createbutton(window, row, options, index, count)
@@ -2795,6 +2826,35 @@ function sectionclass:button(...)
 end
 
 -- a titled box that holds options
+do
+	-- hides an option without changing its value, the ones under it move up
+	local function setvisible(option, isvisible)
+		local row, section = option.sectionrow, option.rowsection
+		if row.ishidden == not isvisible then
+			return
+		end
+		row.ishidden = not isvisible
+		row.frame.Visible = isvisible
+
+		local children = option.childsection
+		if children then
+			children.row.ishidden = row.ishidden
+			children.frame.Visible = isvisible and children.row.height > 0
+		end
+		layoutsection(section, slidetween)
+	end
+
+	for _, kind in { "toggle", "slider", "dropdown", "list", "textfield", "hotkey", "colorpicker", "label" } do
+		local add = sectionclass[kind]
+		sectionclass[kind] = function(section, options)
+			local option = add(section, options)
+			option.sectionrow, option.rowsection = section.rows[#section.rows], section
+			option.setvisible = setvisible
+			return option
+		end
+	end
+end
+
 local function createsection(window, parent, name, path)
 	local frame = create("Frame", {
 		Name = name,
@@ -2855,10 +2915,6 @@ function toggleclass:children(options)
 	end
 
 	local section = self.section
-	if section.ispopup then
-		error("a toggle in a settings popup can't have children", 2)
-	end
-
 	local frame = create("Frame", {
 		Name = self.name .. " children",
 		BackgroundTransparency = 1,
@@ -2902,16 +2958,13 @@ function toggleclass:children(options)
 end
 
 -- adds three dots to the right of the toggle, they open a popup that takes options like a section does
-function toggleclass:settings()
+-- options can have a width, settings inside of settings work too
+function toggleclass:settings(options)
 	if self.popup then
 		return self.popup.section
 	end
 
 	local window = self.section.window
-	if self.section.ispopup then
-		error("a toggle in a settings popup can't have its own settings", 2)
-	end
-
 	self.hassettings = true
 	layouttoggle(self)
 	local button = create("Frame", {
@@ -2943,6 +2996,28 @@ function toggleclass:settings()
 		end
 	end)
 	self.popup = popup
+	popup.width = options and options.width
+	popup.scroll = create("ScrollingFrame", {
+		Name = "scroll",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		BottomImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
+		CanvasSize = UDim2.new(),
+		ElasticBehavior = Enum.ElasticBehavior.Never,
+		ScrollBarImageColor3 = "accent",
+		ScrollBarThickness = 1,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		Position = UDim2.fromOffset(1, 1),
+		Size = UDim2.new(1, -2, 1, -2),
+		TopImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
+		Parent = popup.clip,
+	})
+	popup.content.Parent = popup.scroll
+	connect(popup.scroll:GetPropertyChangedSignal("CanvasPosition"), function()
+		if ispopupopen(popup) then
+			closepopup(window, popup) -- what was opened from it would stay behind
+		end
+	end)
 
 	-- holds options like a section, without the box and title
 	popup.section = setmetatable({
@@ -2955,6 +3030,7 @@ function toggleclass:settings()
 		bottom = popuppadding,
 		height = 0,
 		rows = {},
+		popup = popup,
 		ispopup = true,
 	}, sectionclass)
 
@@ -3836,13 +3912,20 @@ function library:window(options)
 
 	-- pressing anywhere else closes the open popup, its button handles its own presses
 	connect(userinputservice.InputBegan, function(input)
-		local popup = window.popup
 		local isclick = ispressed(input) or input.UserInputType == Enum.UserInputType.MouseButton2
-		if popup and isclick and not isinpopup(window, input.Position) then
-			if not isinside(popup.button, input.Position) then
-				closepopup(window)
-			end
+		if not window.popup or not isclick then
+			return
 		end
+
+		-- the popup that was pressed stays open, and the one opened from it when its button was pressed
+		local keep, popup = getpopupat(window, input.Position), window.popup
+		while popup and popup ~= keep and popup.below ~= keep do
+			popup = popup.below
+		end
+		if popup and popup ~= keep and isinside(popup.button, input.Position) then
+			keep = popup
+		end
+		closepopup(window, keep)
 	end)
 
 	updatevisibility()
@@ -4027,6 +4110,7 @@ do
 			return false, message
 		end
 
+		library.isloading = true -- callbacks can check it
 		for flag, option in library.options do
 			if values[flag] ~= nil then
 				local isset, reason = pcall(option.setsaved, option, values[flag])
@@ -4035,6 +4119,7 @@ do
 				end
 			end
 		end
+		library.isloading = false
 		return true, message
 	end
 
@@ -4228,30 +4313,12 @@ end
 	local panelwidth = 250
 	local panelgap = 8 -- space between the window and the panel
 	local snapdistance = 14 -- how close the panel has to be dragged to stick to the window again
-	local fieldofview = 30
-	local curviness = 0.4 -- how round the skeleton's joints are
+	local fieldofview = 26
+	local modelshare = 0.66 -- how much of the height the model fills until setview is called
+	local hatsize = 4 -- bigger accessories don't count for how big the model is
 	local idleanimation = "rbxassetid://507766388"
 	local black, white = Color3.new(0, 0, 0), Color3.new(1, 1, 1)
 	local players = cloneref(game:GetService("Players"))
-
-	-- the joints each curve of the skeleton goes through, as the part and the attachment in it
-	-- without an attachment it's the middle of the part
-	local neck, hips = { "UpperTorso", "NeckRigAttachment" }, { "LowerTorso" }
-	local bones = { { { "Head" }, neck, { "UpperTorso", "WaistRigAttachment" }, hips } }
-	for _, side in { "Left", "Right" } do
-		bones[#bones + 1] = {
-			neck,
-			{ "UpperTorso", side .. "ShoulderRigAttachment" },
-			{ side .. "UpperArm", side .. "ElbowRigAttachment" },
-			{ side .. "Hand" },
-		}
-		bones[#bones + 1] = {
-			hips,
-			{ "LowerTorso", side .. "HipRigAttachment" },
-			{ side .. "UpperLeg", side .. "KneeRigAttachment" },
-			{ side .. "Foot" },
-		}
-	end
 
 	-- your own avatar, or a plain one when it can't be downloaded
 	local function loadmodel()
@@ -4317,19 +4384,117 @@ end
 		return copy, followers
 	end
 
+	-- what one tab shows in the panel
 	local previewclass = {}
 	previewclass.__index = previewclass
 
-	-- where a point in the world is in the preview, in pixels
-	function previewclass:project(point)
-		local size = self.viewport.AbsoluteSize
-		local position = self.camera.CFrame:PointToObjectSpace(point)
-		local scale = size.Y / 2 / math.tan(math.rad(fieldofview / 2)) / -position.Z
-		return Vector2.new(size.X / 2 + position.X * scale, size.Y / 2 - position.Y * scale)
+	local function createviewport(preview, zindex)
+		return create("ViewportFrame", {
+			BackgroundTransparency = 1,
+			CurrentCamera = preview.camera,
+			Size = UDim2.fromScale(1, 1),
+			ZIndex = zindex,
+			Parent = preview.field,
+		})
 	end
 
+	-- draws a model in one flat color over your avatar, change it with ImageColor3 and ImageTransparency
+	-- without a model it's a copy of your avatar that moves along with it
+	function previewclass:addshape(model, zindex)
+		local viewport = createviewport(self, zindex or 2)
+		viewport.Ambient, viewport.LightColor = white, black
+		if not model then
+			local copy, followers = createflatcopy(self.body)
+			model = copy
+			self.shapes[#self.shapes + 1] = { viewport = viewport, followers = followers }
+		end
+		model.Parent = viewport
+		return viewport
+	end
+
+	-- how far the camera is from the model and how much it's moved, in studs
+	function previewclass:setview(away, x, y)
+		self.away, self.x, self.y = away, x, y
+		self.camera.CFrame = CFrame.new(self.middle) * CFrame.Angles(0, self.angle, 0) * CFrame.new(x, y, away)
+	end
+
+	function previewclass:build(model)
+		self.field = create("Frame", {
+			Name = self.title,
+			BackgroundTransparency = 1,
+			ClipsDescendants = true,
+			Size = UDim2.fromScale(1, 1),
+			ZIndex = 2,
+			Parent = self.panel.window.storage,
+		})
+		self.camera = create("Camera", { FieldOfView = fieldofview, Parent = self.field })
+		self.view = createviewport(self, 1)
+		self.view.Ambient = Color3.fromRGB(165, 165, 170)
+		self.view.LightColor = Color3.fromRGB(170, 170, 170)
+		self.layer = create("Frame", {
+			Name = "layer",
+			BackgroundTransparency = 1,
+			Size = UDim2.fromScale(1, 1),
+			ZIndex = 4,
+			Parent = self.field,
+		})
+
+		local low, high = Vector3.one * math.huge, Vector3.one * -math.huge
+		for _, part in model:GetDescendants() do
+			local isbody = part:IsA("BasePart") and part.Name ~= "HumanoidRootPart"
+			if isbody and (part.Name ~= "Handle" or part.Size.Magnitude < hatsize) then
+				local half = part.Size / 2
+				low, high = low:Min(part.Position - half), high:Max(part.Position + half)
+			end
+		end
+		self.middle = (low + high) / 2
+		self:setview((high.Y - low.Y) / modelshare / 2 / math.tan(math.rad(fieldofview / 2)) + 1, 0, 0)
+
+		model.Parent = create("WorldModel", { Parent = self.view }) -- animations only play in one of these
+		self.body = model
+
+		local animator = model.Humanoid:FindFirstChildOfClass("Animator")
+			or create("Animator", { Parent = model.Humanoid })
+		local track = animator:LoadAnimation(create("Animation", { AnimationId = idleanimation }))
+		track.Looped = true
+		track:Play()
+	end
+
+	function previewclass:step(delta)
+		-- the idle animation is slow, so 60 times a second is enough unless it's being turned
+		self.waited = self.waited + delta
+		if self.waited < 1 / 61 and self.angle == self.drawnangle then
+			return
+		end
+
+		local waited = self.waited
+		self.waited, self.drawnangle = 0, self.angle
+		self:setview(self.away, self.x, self.y)
+		if self.draw then
+			self.draw(self, waited)
+		end
+
+		for index = #self.shapes, 1, -1 do
+			local shape = self.shapes[index]
+			if shape.viewport.Parent then
+				for _, follower in shape.followers do
+					follower.copy.CFrame = follower.original.CFrame
+				end
+			else
+				table.remove(self.shapes, index)
+			end
+		end
+	end
+
+	-- shows or hides the panel for this tab
+	function previewclass:setvisible(isvisible)
+		self.isvisible = isvisible
+	end
+
+	local panelclass = {}
+
 	-- next to the window, on the left when there's no room on the right
-	function previewclass:getdock()
+	function panelclass:getdock()
 		local frame = self.window.frame
 		local corner = frame.AbsolutePosition - self.window.gui.AbsolutePosition
 		local x = corner.X + frame.AbsoluteSize.X + panelgap
@@ -4339,7 +4504,7 @@ end
 		return Vector2.new(x, corner.Y)
 	end
 
-	function previewclass:place(position)
+	function panelclass:place(position)
 		local limit = self.gui.AbsoluteSize - self.frame.AbsoluteSize
 		self.frame.Position = UDim2.fromOffset(
 			math.round(math.clamp(position.X, 0, math.max(limit.X, 0))),
@@ -4348,352 +4513,42 @@ end
 	end
 
 	-- called while it's dragged, it moves along with the window until it's pulled away from it
-	function previewclass:setposition(x, y)
+	function panelclass:setposition(x, y)
 		local position = Vector2.new(x, y)
 		self.isdocked = (position - self:getdock()).Magnitude <= snapdistance
 		self:place(self.isdocked and self:getdock() or position)
 	end
 
-	function previewclass:getsaved()
+	function panelclass:getsaved()
 		local position = self.frame.Position
 		return { docked = self.isdocked, x = position.X.Offset, y = position.Y.Offset }
 	end
 
-	function previewclass:setsaved(saved)
+	function panelclass:setsaved(saved)
 		self.isdocked = saved.docked == true
 		if not self.isdocked then
 			self:place(Vector2.new(tonumber(saved.x) or 0, tonumber(saved.y) or 0))
 		end
 	end
 
-	function previewclass:load()
+	function panelclass:load()
 		self.isloading = true
 		local isloaded, reason = pcall(function()
-			local model = loadmodel()
-			local flat, followers = createflatcopy(model)
-			if not self.gui.Parent then
-				return -- the library was unloaded in the meantime
-			end
-
-			-- how big the body is without accessories, the box always has this size so it doesn't wobble
-			local low, high = Vector3.one * math.huge, Vector3.one * -math.huge
-			for _, part in model:GetChildren() do
-				if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
-					local half = part.Size / 2
-					low, high = low:Min(part.Position - half), high:Max(part.Position + half)
-				end
-			end
-
-			-- hair and hats make it taller, up to a limit so huge ones don't
-			local top = high.Y
-			for _, accessory in model:GetChildren() do
-				local handle = accessory:IsA("Accessory") and accessory:FindFirstChild("Handle")
-				if handle then
-					local frame, half = handle.CFrame, handle.Size / 2
-					local reach = math.abs(frame.RightVector.Y) * half.X
-						+ math.abs(frame.UpVector.Y) * half.Y
-						+ math.abs(frame.LookVector.Y) * half.Z
-					top = math.max(top, handle.Position.Y + reach)
-				end
-			end
-			self.low, self.high = low, Vector3.new(high.X, math.min(top, high.Y + 0.8), high.Z)
-
-			self.followers = followers
-			model.Parent = self.world
-			flat.Parent = self.flatviewport
-			self.model = model
-
-			for index, bone in bones do
-				local points = {}
-				for pointindex, joint in bone do
-					local part = model:WaitForChild(joint[1], 5)
-					points[pointindex] = { part = part, offset = joint[2] and part[joint[2]].Position or Vector3.zero }
-				end
-				self.bones[index].points = points
-			end
-
-			local animation = create("Animation", { AnimationId = idleanimation })
-			local animator = model.Humanoid:FindFirstChildOfClass("Animator")
-				or create("Animator", { Parent = model.Humanoid })
-			local track = animator:LoadAnimation(animation)
-			track.Looped = true
-			track:Play()
+			self.model = loadmodel()
 		end)
-
 		self.status.Text = isloaded and "" or "could not load the model"
 		if not isloaded then
-			self.model = nil
-			warn("could not load the esp preview: " .. tostring(reason))
+			warn("could not load the preview: " .. tostring(reason))
 		end
 	end
 
-	-- fades every piece to how the menu that's shown wants it
-	function previewclass:update()
-		local menu = self.menu
-		-- the whole bar has one color, picked by how much health is left
-		local level = menu.health > 2 / 3 and "high" or menu.health > 1 / 3 and "mid" or "low"
-		menu.colors.health = menu.healthcolors[level]
-
-		for _, piece in self.pieces do
-			local isvisible = self.model ~= nil and menu.isenabled and menu.visible[piece.part] == true
-			if piece.needs and not menu.visible[piece.needs] then
-				isvisible = false
-			end
-
-			local alpha = piece.gradient and menu.alphas[piece.part] or 1
-			local transparency = isvisible and 1 - alpha or 1
-			if piece.transparency ~= transparency then
-				piece.transparency = transparency
-				animate(piece.instance, hovertween, { [piece.property] = transparency })
-			end
-		end
-
-		self.labels.name.Text = menu.name
-		self.labels.distance.Text = menu.distance
-		self.labels.item.Text = menu.item
-		self.labels.healthnumber.Text = tostring(math.round(menu.health * 100))
-		self:colorize(true)
-		self.subtitle.Text = menu.title
-	end
-
-	-- goes from the first color to the second and back once per round, 0 and 1 are both the first one
-	local function mix(first, second, round)
-		return first:Lerp(second, 0.5 - 0.5 * math.cos(round * math.pi * 2))
-	end
-
-	-- the colors along something that covers a part of a round
-	local function getwave(first, second, start, length)
-		local keypoints = {}
-		for step = 0, 8 do
-			keypoints[step + 1] = ColorSequenceKeypoint.new(step / 8, mix(first, second, start + length * step / 8))
-		end
-		return ColorSequence.new(keypoints)
-	end
-
-	-- how each part of the esp moves its gradient, they get the piece, both colors and the round it's at
-	local movers = {}
-
-	-- text scrolls sideways
-	local function scrolltext(piece, first, second, round)
-		local length = math.max(piece.instance.Size.X.Offset / 90, 0.3)
-		piece.gradient.Color = getwave(first, second, -round, length)
-	end
-	for _, name in { "name", "distance", "item", "healthnumber", "flags" } do
-		movers[name] = scrolltext
-	end
-
-	function movers.health(piece, first, second, round)
-		piece.gradient.Color = getwave(first, second, -round, 1)
-	end
-	movers.chams = movers.health
-	movers.tracer = movers.health
-	movers.skeleton = movers.health -- its gradient covers the whole body, not each curve
-
-	-- one gradient over the whole box that spins around its middle, each line shows the part it's on
-	function movers.box(piece, first, second, round, preview)
-		local line = piece.instance
-		if not line.Visible then
-			return
-		end
-
-		local angle = round * math.pi * 2
-		local direction = Vector2.new(math.cos(angle), math.sin(angle))
-		local half = preview.boxsize / 2
-		local reach = half.Magnitude -- the same at every angle, so it spins evenly
-		local start = Vector2.new(line.Position.X.Offset, line.Position.Y.Offset) - preview.boxcorner - half
-		local length = Vector2.new(line.Size.X.Offset, line.Size.Y.Offset)
-		local isupright = length.Y > length.X
-		local stop = start + (isupright and Vector2.new(0, length.Y) or Vector2.new(length.X, 0))
-
-		piece.gradient.Rotation = isupright and 90 or 0
-		piece.gradient.Color = ColorSequence.new(
-			first:Lerp(second, math.clamp(0.5 + start:Dot(direction) / reach / 2, 0, 1)),
-			first:Lerp(second, math.clamp(0.5 + stop:Dot(direction) / reach / 2, 0, 1))
-		)
-	end
-
-	-- spins the top and bottom colors
-	function movers.fill(piece, _, _, round)
-		piece.gradient.Rotation = 90 + round * 360 % 360
-	end
-
-	-- colors everything that has a moving gradient, or all of it
-	function previewclass:colorize(isall)
-		local menu = self.menu
-		for _, piece in self.pieces do
-			local part = piece.part
-			if piece.gradient and (isall or menu.moving[part] and menu.visible[part]) then
-				local first, second = menu.colors[part], menu.seconds[part]
-				if part == "fill" then
-					piece.gradient.Color = ColorSequence.new(first, second)
-					piece.gradient.Transparency = NumberSequence.new(1 - menu.topalpha, 1 - menu.bottomalpha)
-					piece.gradient.Rotation = 90
-				elseif not menu.moving[part] then
-					piece.gradient.Color = ColorSequence.new(first)
-				end
-				if menu.moving[part] then
-					movers[part](piece, first, second, self.round, self)
-				end
-			end
-		end
-	end
-
-	-- a 1px line with a black outline
-	local function setline(line, x, y, width, height)
-		line.isused = true
-		line.back.Position = UDim2.fromOffset(x - 1, y - 1)
-		line.back.Size = UDim2.fromOffset(width + 2, height + 2)
-		line.front.Position = UDim2.fromOffset(x, y)
-		line.front.Size = UDim2.fromOffset(width, height)
-	end
-
-	local function setdiagonal(line, first, second)
-		local offset, center = second - first, (first + second) / 2
-		local length = math.ceil(offset.Magnitude)
-		for _, frame in { line.back, line.front } do
-			local extra = frame == line.back and 2 or 0
-			frame.Position = UDim2.fromOffset(math.round(center.X), math.round(center.Y))
-			frame.Size = UDim2.fromOffset(length + extra, 1 + extra)
-			frame.Rotation = math.deg(math.atan2(offset.Y, offset.X))
-		end
-	end
-
-	-- bends the lines smoothly through all of the points
-	local function setcurve(bone, points)
-		local controls = {}
-		for index, point in points do
-			local before, after = points[index - 1] or point, points[index + 1] or point
-			local direction = after - before
-			direction = direction.Magnitude > 0 and direction.Unit or direction
-
-			-- longer towards the point that's further away, so it doesn't bulge at short bones
-			local left = direction * -(point - before).Magnitude * curviness
-			local right = direction * (after - point).Magnitude * curviness
-			controls[index] = Path2DControlPoint.new(
-				UDim2.fromOffset(point.X, point.Y),
-				UDim2.fromOffset(left.X, left.Y),
-				UDim2.fromOffset(right.X, right.Y)
-			)
-		end
-		bone.back:SetControlPoints(controls)
-		bone.front:SetControlPoints(controls)
-	end
-
-	function previewclass:drawbox(left, top, width, height)
-		for _, line in self.lines do
-			line.isused = false
-		end
-
-		local right, bottom = left + width - 1, top + height - 1
-		if self.menu.boxstyle == "corners" then
-			local long, tall = math.floor(width / 4), math.floor(height / 6)
-			for index, x in { left, right } do
-				local start = index == 1 and left or right - long + 1
-				setline(self.lines[index], start, top, long, 1)
-				setline(self.lines[index + 2], start, bottom, long, 1)
-				setline(self.lines[index + 4], x, top, 1, tall)
-				setline(self.lines[index + 6], x, bottom - tall + 1, 1, tall)
-			end
-		else
-			setline(self.lines[1], left, top, width, 1)
-			setline(self.lines[2], left, bottom, width, 1)
-			setline(self.lines[3], left, top, 1, height)
-			setline(self.lines[4], right, top, 1, height)
-		end
-
-		for _, line in self.lines do
-			line.back.Visible, line.front.Visible = line.isused, line.isused
-		end
-		self.fill.Position = UDim2.fromOffset(left + 1, top + 1)
-		self.fill.Size = UDim2.fromOffset(width - 2, height - 2)
-	end
-
-	-- puts the esp around the model where it is this frame
-	function previewclass:draw()
-		local size = self.viewport.AbsoluteSize
-		local low, high, menu = self.low, self.high, self.menu
-		local span = high - low
-
-		-- far enough away for the body and the text beside it to fit at any angle
-		local wide = math.sqrt(span.X ^ 2 + span.Z ^ 2)
-		local scale = math.min(size.Y * 0.66 / span.Y, (size.X - 76) / wide)
-		local distance = size.Y / scale / 2 / math.tan(math.rad(fieldofview / 2))
-		local rotation = CFrame.Angles(0, self.angle, 0)
-		self.camera.CFrame = CFrame.new((low + high) / 2) * rotation * CFrame.new(0, 0, distance)
-		self.viewport.LightDirection = rotation:VectorToWorldSpace(Vector3.new(-0.5, -0.7, -1))
-
-		local first, last = Vector2.one * math.huge, Vector2.one * -math.huge
-		for corner = 0, 7 do
-			local point = self:project(
-				Vector3.new(
-					corner % 2 == 0 and low.X or high.X,
-					math.floor(corner / 2) % 2 == 0 and low.Y or high.Y,
-					corner < 4 and low.Z or high.Z
-				)
-			)
-			first, last = first:Min(point), last:Max(point)
-		end
-		local left, top = math.floor(first.X) - 2, math.floor(first.Y) - 4
-		local width, height = math.ceil(last.X) + 2 - left, math.ceil(last.Y) + 2 - top
-		self.boxcorner, self.boxsize = Vector2.new(left, top), Vector2.new(width, height)
-		self:drawbox(left, top, width, height)
-
-		local filled = math.round(height * menu.health)
-		self.healthback.Position = UDim2.fromOffset(left - 7, top - 1)
-		self.healthback.Size = UDim2.fromOffset(4, height + 2)
-		self.healthtrack.Position = UDim2.fromOffset(left - 6, top)
-		self.healthtrack.Size = UDim2.fromOffset(2, height)
-		self.healthbar.Position = UDim2.fromOffset(left - 6, top + height - filled)
-		self.healthbar.Size = UDim2.fromOffset(2, filled)
-		self.labels.healthnumber.Position = UDim2.fromOffset(left - 10, top + height - filled - 7)
-
-		-- as big as their text, so a gradient covers all of it. an even width keeps centered text sharp
-		for _, label in self.labels do
-			local bounds = label.TextBounds
-			local labelsize = UDim2.fromOffset(math.ceil(bounds.X / 2) * 2, math.max(math.ceil(bounds.Y), 14))
-			if label.Size ~= labelsize then
-				label.Size = labelsize
-			end
-		end
-
-		local middle = left + math.floor(width / 2)
-		self.labels.name.Position = UDim2.fromOffset(middle, top - 18)
-		self.labels.flags.Position = UDim2.fromOffset(left + width + 5, top - 2)
-		local below = top + height + 2
-		for _, name in { "distance", "item" } do
-			self.labels[name].Position = UDim2.fromOffset(middle, below)
-			if menu.visible[name] then
-				below = below + 13
-			end
-		end
-
-		self.skeleton.Position = UDim2.fromOffset(left, top)
-		self.skeleton.Size = UDim2.fromOffset(width, height)
-		if menu.visible.skeleton then
-			for _, bone in self.bones do
-				local points = {}
-				for index, joint in bone.points do
-					points[index] = self:project(joint.part.CFrame * joint.offset) - self.boxcorner
-				end
-				setcurve(bone, points)
-			end
-		end
-		setdiagonal(self.tracer, Vector2.new(size.X / 2, size.Y), Vector2.new(middle, below + 3))
-
-		if menu.visible.chams then
-			for _, follower in self.followers do
-				follower.copy.CFrame = follower.original.CFrame
-			end
-		end
-	end
-
-	-- runs every frame, shows the menu of the page that's open
-	function previewclass:step(delta)
+	-- runs every frame, shows the preview of the page that's open
+	function panelclass:step(delta)
 		local shown
 		if library.open and not library.ismenuopen then
-			for _, menu in self.menus do
-				if menu.haspreview and isshown(menu.page, self.window.frame) then
-					shown = menu
+			for _, preview in self.previews do
+				if preview.isvisible and isshown(preview.page, self.window.frame) then
+					shown = preview
 				end
 			end
 		end
@@ -4709,24 +4564,25 @@ end
 		if not self.isloading then
 			task.spawn(self.load, self)
 		end
-		if self.menu ~= shown or self.shownmodel ~= self.model then
-			self.menu, self.shownmodel = shown, self.model
-			self:update()
+		if self.model and not shown.body then
+			shown:build(self.model:Clone())
 		end
-
-		-- the idle animation is slow, so 60 times a second is enough unless it's being turned
-		local now = os.clock()
-		if self.model and (self.angle ~= self.drawnangle or now - self.drawntime >= 1 / 60) then
-			self.drawnangle, self.drawntime = self.angle, now
-			self:draw()
+		if self.shown ~= shown or shown.field and shown.field.Parent ~= self.well then
+			if self.shown and self.shown.field then
+				self.shown.field.Parent = self.window.storage
+			end
+			self.shown = shown
+			self.subtitle.Text = shown.title
+			if shown.field then
+				shown.field.Parent = self.well
+			end
 		end
-		if self.model then
-			self.round = (self.round + delta * shown.speed) % 1
-			self:colorize()
+		if shown.body then
+			shown:step(delta)
 		end
 	end
 
-	local function createpreview(window)
+	local function createpreviewpanel(window)
 		local size = Vector2.new(panelwidth, window.frame.Size.Y.Offset)
 		local gui, frame, surface =
 			createpanel(overlayorder, Vector2.zero, size, sectionshinewidth, sectionshineglow, "accent bar")
@@ -4748,376 +4604,84 @@ end
 		area.Size = UDim2.new(1, -edge * 2, 1, -accentheight - headerheight - edge)
 		createpattern(well)
 
-		local camera = create("Camera", { FieldOfView = fieldofview, Parent = well })
-		local function createviewport(name, zindex)
-			return create("ViewportFrame", {
-				Name = name,
-				BackgroundTransparency = 1,
-				CurrentCamera = camera,
-				Size = UDim2.fromScale(1, 1),
-				ZIndex = zindex,
-				Parent = well,
-			})
-		end
-		local viewport = createviewport("model", 2)
-		viewport.Ambient = Color3.fromRGB(165, 165, 170)
-		viewport.LightColor = Color3.fromRGB(170, 170, 170)
-		local flatviewport = createviewport("chams", 3)
-		flatviewport.Ambient, flatviewport.LightColor = white, black
-
-		local canvas = createlayer(well, "well", 0)
-		canvas.Name = "esp"
-		canvas.BackgroundTransparency = 1
-		canvas.ClipsDescendants = true
-		canvas.ZIndex = 4
-
 		local status = createlabel(well, "loading the model", "textdim")
 		status.TextXAlignment = Enum.TextXAlignment.Center
 		status.ZIndex = 5
 
-		local preview = setmetatable({
+		local panel = setmetatable({
 			window = window,
 			gui = gui,
 			frame = frame,
+			well = well,
 			subtitle = subtitle,
-			viewport = viewport,
-			flatviewport = flatviewport,
-			camera = camera,
-			world = create("WorldModel", { Parent = viewport }), -- animations only play in one of these
 			status = status,
-			angle = math.rad(200), -- turned a little to the side
 			isdocked = true,
-			drawntime = 0,
-			round = 0, -- how far the gradients are, from 0 to 1
-			boxcorner = Vector2.zero,
-			boxsize = Vector2.one,
-			menus = {},
+			previews = {},
 			pressables = {},
-			pieces = {},
-			lines = {},
-			bones = {},
-			labels = {},
 		}, {
 			__index = function(_, key)
 				-- the window's popups can reach over the panel, and cover what's behind them there too
 				if key == "popup" then
 					return window.popup
 				end
-				return previewclass[key]
+				return panelclass[key]
 			end,
 		})
 
-		-- remembers what fades with a part of the esp, colored ones get the color picked for that part
-		local function addpiece(part, instance, property, iscolored, needs)
-			instance[property] = 1
-			preview.pieces[#preview.pieces + 1] = {
-				part = part,
-				instance = instance,
-				property = property,
-				-- colored pieces are white, their gradient has the color
-				gradient = iscolored and create("UIGradient", { Parent = instance }) or nil,
-				needs = needs,
-				transparency = 1,
-			}
-			return preview.pieces[#preview.pieces].gradient
-		end
-
-		local function addframe(part, color, zindex, iscolored, needs)
-			local piece = create("Frame", {
-				Name = part,
-				BackgroundColor3 = color,
-				BorderSizePixel = 0,
-				ZIndex = zindex,
-				Parent = canvas,
-			})
-			addpiece(part, piece, "BackgroundTransparency", iscolored, needs)
-			return piece
-		end
-
-		local function addline(part, zindex, isdiagonal)
-			local line = { back = addframe(part, black, zindex), front = addframe(part, white, zindex + 1, true) }
-			if isdiagonal then
-				line.back.AnchorPoint = Vector2.new(0.5, 0.5)
-				line.front.AnchorPoint = Vector2.new(0.5, 0.5)
-			end
-			return line
-		end
-
-		addpiece("chams", flatviewport, "ImageTransparency", true).Rotation = 90
-		preview.fill = addframe("fill", white, 1, true, "box")
-		preview.tracer = addline("tracer", 2, true)
-		-- as big as the box, because the gradients of the curves cover the frame they're in
-		preview.skeleton = create("Frame", {
-			Name = "skeleton",
-			BackgroundTransparency = 1,
-			ZIndex = 4,
-			Parent = canvas,
-		})
-		for index = 1, #bones do
-			local function addpath(color, thickness, iscolored)
-				local path = create("Path2D", {
-					Color3 = color,
-					Thickness = thickness,
-					ZIndex = iscolored and 2 or 1,
-					Parent = preview.skeleton,
-				})
-				local gradient = addpiece("skeleton", path, "Transparency", iscolored)
-				if gradient then
-					gradient.Rotation = 90
-				end
-				return path
-			end
-			preview.bones[index] = { back = addpath(black, 4), front = addpath(white, 2, true) }
-		end
-		for index = 1, 8 do
-			preview.lines[index] = addline("box", 6)
-		end
-
-		preview.healthback = addframe("health", black, 6) -- the 1px outline
-		preview.healthtrack = addframe("health", Color3.fromRGB(45, 45, 45), 7)
-		preview.healthbar = addframe("health", white, 8, true)
-		preview.healthbar.UIGradient.Rotation = 90
-
-		local function addtext(name, anchorx, alignment, needs)
-			local label = create("TextLabel", {
-				Name = name,
-				AnchorPoint = Vector2.new(anchorx, 0),
-				BackgroundTransparency = 1,
-				FontFace = library.boldfont, -- verdana
-				Size = UDim2.fromOffset(200, 14),
-				TextColor3 = white,
-				TextSize = valuetextsize,
-				TextXAlignment = alignment,
-				ZIndex = 8,
-				Parent = canvas,
-			})
-			local stroke = create("UIStroke", { Color = black, LineJoinMode = Enum.LineJoinMode.Miter, Parent = label })
-			addpiece(name, label, "TextTransparency", true, needs)
-			addpiece(name, stroke, "Transparency", nil, needs)
-			preview.labels[name] = label
-			return label
-		end
-		addtext("name", 0.5, Enum.TextXAlignment.Center)
-		addtext("distance", 0.5, Enum.TextXAlignment.Center)
-		addtext("item", 0.5, Enum.TextXAlignment.Center)
-		addtext("healthnumber", 1, Enum.TextXAlignment.Right, "health")
-		local flags = addtext("flags", 0, Enum.TextXAlignment.Left)
-		flags.TextYAlignment = Enum.TextYAlignment.Top
-		flags.Text = "idle\nr15"
-
 		-- dragging the model turns it, dragging the edge moves the panel
-		makepressable(preview, area, function() end, function(input)
+		makepressable(panel, area, function() end, function(input)
+			local preview = panel.shown
+			if not preview then
+				return
+			end
 			local start, angle = nil, preview.angle
 			startdrag(input, function(position)
 				start = start or position.X
 				preview.angle = angle - (position.X - start) / 70
 			end, function() end)
 		end)
-		makedraggable(preview)
+		makedraggable(panel)
 		connect(runservice.RenderStepped, function(delta)
-			preview:step(delta)
+			panel:step(delta)
 		end)
 
-		window.preview = preview
-		library.options["overlays/esp preview"] = preview -- configs save where it is
-		return preview
+		window.previewpanel = panel
+		library.options["overlays/preview"] = panel -- configs save where it is
+		return panel
 	end
 
-	-- fills a tab or subtab with esp options, and shows what they look like in a panel next to the window
-	-- options are title, name, distance, item, health from 0 to 1 and color
-	function tabclass:espmenu(options)
+	-- shows your avatar in a panel next to the window while this tab or subtab is open
+	-- options are title and draw, which gets the preview and the time since the last call, to draw things on it
+	-- the preview has the body, camera, view, layer (a frame over the model), middle and away
+	function tabclass:preview(options)
 		options = options or {}
-		local color = options.color or library.theme.accent
-		local preview = self.window.preview or createpreview(self.window)
-		local menu = {
+		local panel = self.window.previewpanel or createpreviewpanel(self.window)
+		local preview = setmetatable({
+			panel = panel,
 			page = self.page,
 			title = options.title or self.name,
-			name = options.name or "player",
-			distance = options.distance or "25m",
-			item = options.item or "sword",
-			health = math.clamp(options.health or 0.75, 0, 1),
-			healthcolors = {
-				high = Color3.fromRGB(110, 235, 95),
-				mid = Color3.fromRGB(245, 200, 70),
-				low = Color3.fromRGB(240, 70, 60),
-			},
-			boxstyle = "full",
-			isenabled = true,
-			haspreview = true,
-			visible = {},
-			colors = {},
-			alphas = {},
-			seconds = {}, -- the other color of each gradient
-			moving = {}, -- which gradients are on
-			speed = 0.5, -- rounds per second
-			topalpha = 0.05,
-			bottomalpha = 0.35,
-		}
-		preview.menus[#preview.menus + 1] = menu
-
-		local function update()
-			if preview.menu == menu then
-				preview:update()
-			end
-		end
-
-		-- a toggle that animates a part's color to a second one and back
-		local function addgradient(toggle, part, second, isdefault)
-			menu.seconds[part], menu.moving[part] = second, isdefault == true
-			toggle
-				:children()
-				:toggle({
-					name = "gradient",
-					default = isdefault,
-					callback = function(value)
-						menu.moving[part] = value
-						update()
-					end,
-				})
-				:colorpicker({
-					default = second,
-					alpha = false,
-					callback = function(value)
-						menu.seconds[part] = value
-						update()
-					end,
-				})
-		end
-
-		local function addtoggle(section, name, part, isdefault)
-			menu.visible[part] = isdefault
-			return section:toggle({
-				name = name,
-				default = isdefault,
-				callback = function(value)
-					menu.visible[part] = value
-					update()
-				end,
-			})
-		end
-
-		-- a toggle for a part of the esp with its color in the same row and a gradient under it
-		local function addpart(section, name, part, isdefault, first, second, ismoving, alpha)
-			menu.colors[part], menu.alphas[part] = first, alpha or 1
-			local toggle = addtoggle(section, name, part, isdefault)
-			toggle:colorpicker({
-				default = first,
-				alpha = alpha or false,
-				callback = function(value, newalpha)
-					menu.colors[part] = value
-					menu.alphas[part] = alpha and newalpha or 1
-					update()
-				end,
-			})
-			addgradient(toggle, part, second, ismoving)
-			return toggle
-		end
-
-		local main = self:section("esp", "left")
-		main:toggle({
-			name = "enabled",
-			default = true,
-			callback = function(value)
-				menu.isenabled = value
-				update()
-			end,
-		})
-		local settings = main:toggle({
-			name = "preview",
-			default = true,
-			callback = function(value)
-				menu.haspreview = value
-			end,
-		}):settings()
-		settings:slider({
-			name = "health",
-			default = math.round(menu.health * 100),
-			suffix = "%",
-			callback = function(value)
-				menu.health = value / 100
-				update()
-			end,
-		})
-		settings:slider({
-			name = "gradient speed",
-			default = menu.speed * 100,
-			suffix = "%",
-			callback = function(value)
-				menu.speed = value / 100
-			end,
-		})
-
-		local boxes = self:section("box", "left")
-		local box = addpart(boxes, "box", "box", true, color, white, true):children()
-		box:dropdown({
-			name = "style",
-			items = { "full", "corners" },
-			default = "full",
-			callback = function(value)
-				menu.boxstyle = value or "full"
-				update()
-			end,
-		})
-
-		-- the fill has a color for the top and one for the bottom, its gradient is always there but can spin
-		menu.colors.fill, menu.seconds.fill, menu.moving.fill = color, color, false
-		local fill = addtoggle(box, "fill", "fill", true)
-		fill:colorpicker({
-			name = "top",
-			default = color,
-			alpha = menu.topalpha,
-			callback = function(value, alpha)
-				menu.colors.fill, menu.topalpha = value, alpha
-				update()
-			end,
-		})
-		fill:colorpicker({
-			name = "bottom",
-			default = color,
-			alpha = menu.bottomalpha,
-			callback = function(value, alpha)
-				menu.seconds.fill, menu.bottomalpha = value, alpha
-				update()
-			end,
-		})
-		fill:children():toggle({
-			name = "spin",
-			callback = function(value)
-				menu.moving.fill = value
-				update()
-			end,
-		})
-
-		local info = self:section("info", "right")
-		addpart(info, "name", "name", true, white, color, true)
-		local health = addtoggle(info, "health bar", "health", true)
-		for _, level in { "high", "mid", "low" } do
-			health:children():colorpicker({
-				name = level,
-				default = menu.healthcolors[level],
-				alpha = false,
-				callback = function(value)
-					menu.healthcolors[level] = value
-					update()
-				end,
-			})
-		end
-		addgradient(health, "health", white, true)
-		addpart(health:children(), "number", "healthnumber", true, white, color)
-		addpart(info, "distance", "distance", true, white, color)
-		addpart(info, "held item", "item", true, white, color)
-		addpart(info, "flags", "flags", false, white, color)
-
-		local body = self:section("body", "left")
-		addpart(body, "skeleton", "skeleton", false, white, color)
-		addpart(body, "chams", "chams", false, color, white, false, 0.6)
-		addpart(body, "tracer", "tracer", false, color, white)
-
-		return menu
+			draw = options.draw,
+			isvisible = true,
+			angle = math.rad(200), -- turned a little to the side
+			waited = 0,
+			shapes = {},
+		}, previewclass)
+		panel.previews[#panel.previews + 1] = preview
+		return preview
 	end
 end)()
 
+-- calls a function when the library is unloaded
+function library:onunload(callback)
+	self.unloadcallbacks[#self.unloadcallbacks + 1] = callback
+end
+
 function library:unload()
+	for _, callback in library.unloadcallbacks do
+		task.spawn(callback)
+	end
+	table.clear(library.unloadcallbacks)
+
 	for _, connection in library.connections do
 		connection:Disconnect()
 	end

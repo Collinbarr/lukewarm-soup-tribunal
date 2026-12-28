@@ -27,7 +27,11 @@ section:toggle({ name = "option", default = true, callback = print })
 - `section:label("text")` adds a line of text, `label:set("text")` changes it
 - `toggle:settings()` puts three dots on the right of a toggle, they open a popup you add options to like a section: `toggle:settings():toggle({ name = "setting" })`
 - `toggle:children()` returns a section for options that belong to a toggle: `toggle:children():slider({ name = "amount" })`. they're under it, joined by lines, and fold away while it's off. `toggle:children({ always = true })` keeps them visible, and children can have their own children
-- `subtab:espmenu({ name, color, distance, item, health })` fills a tab or subtab with esp options and shows what they look like on your avatar, in a panel next to the window. drag the model to turn it and the panel's edge to move it. it's only the preview and the options, your script draws the real esp with the values in `library.options`
+- `tab:preview({ title, draw })` shows your avatar in a panel next to the window while that tab or subtab is open. `draw(preview, delta)` can draw on it, `preview.layer` is a frame over the model. drag the model to turn it and the panel's edge to move it
+- `label:colorpicker({ name, default, alpha, callback })` adds swatches to a label's row, like on a toggle
+- `toggle:settings({ width })` can hold every option except hotkeys, also more settings, and scrolls when it's too tall
+- `option:setvisible(false)` hides an option without changing its value
+- `library:onunload(callback)` runs a function when the library is unloaded
 - right control shows or hides the ui, change it with `library.togglekey`
 - `library:toggle()` does the same from a script
 - `library:setshine(false)` turns off the moving shine, `library:setshineparts({ "accent bar", "title", "groupboxes", "overlays" })` chooses what has it

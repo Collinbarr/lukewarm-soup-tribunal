@@ -20,9 +20,8 @@ local cosmetics = window:tab("cosmetics")
 local extensions = window:tab("extensions", "bottom")
 local configs = window:tab("configs", "bottom")
 
--- esp options, with a preview in a panel next to the window
-render:subtab("enemy"):espmenu({ name = "enemy", color = Color3.fromRGB(255, 95, 95) })
-render:subtab("team"):espmenu({ name = "teammate", color = Color3.fromRGB(95, 200, 255) })
+-- your avatar in a panel next to the window, your script draws on it
+render:subtab("general"):preview({ title = "render" })
 
 for _, tab in { combat, environment, character } do
 	local general = tab:subtab("general")
