@@ -32,8 +32,10 @@ local library = {
 		accent = Color3.fromRGB(142, 148, 235), -- periwinkle
 		text = Color3.fromRGB(226, 227, 230),
 		textdim = Color3.fromRGB(132, 134, 139),
-		tablight = Color3.fromRGB(46, 47, 51),
-		tabdark = Color3.fromRGB(29, 30, 32),
+		tablight = Color3.fromRGB(42, 43, 46),
+		tabdark = Color3.fromRGB(25, 26, 28),
+		selectedlight = Color3.fromRGB(66, 67, 73),
+		selecteddark = Color3.fromRGB(38, 39, 42),
 	},
 }
 
@@ -44,10 +46,10 @@ local edge = 6 -- space between the window border and the inner panel on the oth
 local accentheight = 2
 local areagap = 8 -- space around the content and tab areas
 local contentpadding = 8 -- space inside the content area
-local tabpadding = 4 -- space inside the tab area and between tabs
-local tabheight = 24
+local tabpadding = 2 -- space inside the tab area and between tabs
+local tabheight = 32
 local tabbarheight = tabheight + (tabpadding + 2) * 2
-local tabtextsize = 14
+local tabtextsize = 16
 local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local shimmertween = TweenInfo.new(2.4, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1)
 
@@ -267,7 +269,7 @@ local function updatetab(tab)
 	local color = (isselected or tab.hovered) and library.theme.text or library.theme.textdim
 
 	tab.page.Visible = isselected
-	tab.fill.BackgroundColor3 = isselected and library.theme.tablight or library.theme.tabdark
+	tab.gradient.Color = isselected and tab.selectedcolor or tab.normalcolor
 	tweenservice:Create(tab.label, hovertween, { TextColor3 = color }):Play()
 end
 
@@ -282,12 +284,22 @@ function windowclass:tab(name)
 		Parent = self.tabholder,
 	})
 	local fill = createlayer(button, "tabdark", 1)
+	fill.BackgroundColor3 = Color3.new(1, 1, 1) -- the gradient supplies the color
+
+	local theme = library.theme
+	local normalcolor = ColorSequence.new(theme.tablight, theme.tabdark)
 
 	local tab = {
 		window = self,
 		name = name,
 		button = button,
-		fill = fill,
+		normalcolor = normalcolor,
+		selectedcolor = ColorSequence.new(theme.selectedlight, theme.selecteddark),
+		gradient = create("UIGradient", {
+			Color = normalcolor,
+			Rotation = 90,
+			Parent = fill,
+		}),
 		hovered = false,
 		label = create("TextLabel", {
 			Name = "label",
