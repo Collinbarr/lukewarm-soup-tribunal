@@ -11,10 +11,10 @@ local cloneref = cloneref or function(instance)
 	return instance
 end
 
-local contentprovider = cloneref(game:GetService("ContentProvider"))
 local coregui = cloneref(game:GetService("CoreGui"))
 local httpservice = cloneref(game:GetService("HttpService"))
 local runservice = cloneref(game:GetService("RunService"))
+local tweenservice = cloneref(game:GetService("TweenService"))
 local userinputservice = cloneref(game:GetService("UserInputService"))
 
 local library = {
@@ -28,20 +28,25 @@ local library = {
 		border = Color3.fromRGB(37, 36, 41),
 		surface = Color3.fromRGB(30, 30, 34),
 		background = Color3.fromRGB(15, 14, 19),
-		accent = Color3.fromRGB(103, 77, 149),
+		accent = Color3.fromRGB(142, 148, 235), -- periwinkle
 		text = Color3.fromRGB(224, 224, 224),
+		textdim = Color3.fromRGB(135, 135, 138),
+		tablight = Color3.fromRGB(29, 28, 33),
+		tabdark = Color3.fromRGB(19, 18, 21),
 	},
 }
 
-local titlefont = Font.new("rbxasset://fonts/families/SourceSansPro.json", Enum.FontWeight.Bold)
+local boldfont = Font.new("rbxasset://fonts/families/SourceSansPro.json", Enum.FontWeight.Bold)
 local titlesize = 14
 local titleheight = 21 -- space between the window border and the inner panel
 local edge = 6 -- space between the window border and the inner panel on the other sides
 local accentheight = 2
 local contentpadding = 12
+local tabbarheight = 44
+local tabtextsize = 16
+local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
 local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
-local cursorimage = "rbxassetid://98950909490162" -- 64x64 with the tip in the center
 
 local function create(class, properties)
 	local instance = Instance.new(class)
@@ -128,23 +133,17 @@ local function setmouseunlocked(isunlocked)
 	end)
 end
 
--- while any window is open, swaps in the triangle as the native mouse icon
--- the engine draws it, so it never trails behind the mouse like a gui image does
-local function createcursor()
+-- while any window is open, keeps the mouse free and the normal roblox cursor showing
+local function setupmouse()
 	local forceshow = Enum.OverrideMouseIconBehavior.ForceShow
-	local isloaded = false
-	local isactive = false
 	local wasopen = false
-	local previousicon, previousbehavior
+	local previousbehavior
 
-	local function hide()
-		if not isactive then
-			return
+	local function restore()
+		if previousbehavior then
+			userinputservice.OverrideMouseIconBehavior = previousbehavior
+			previousbehavior = nil
 		end
-
-		isactive = false
-		userinputservice.MouseIcon = previousicon
-		userinputservice.OverrideMouseIconBehavior = previousbehavior
 	end
 
 	connect(runservice.RenderStepped, function()
@@ -152,34 +151,33 @@ local function createcursor()
 		if isopen ~= wasopen then
 			wasopen = isopen
 			setmouseunlocked(isopen)
+
+			if not isopen then
+				restore()
+			end
 		end
 
-		if not isloaded or not isopen then
-			hide()
-			return
-		end
-
-		if not isactive then
-			isactive = true
-			previousicon = userinputservice.MouseIcon
-			previousbehavior = userinputservice.OverrideMouseIconBehavior
-		end
-
-		-- the game can change these at any time, so put them back when it does
-		if userinputservice.MouseIcon ~= cursorimage then
-			userinputservice.MouseIcon = cursorimage
-		end
-		if userinputservice.OverrideMouseIconBehavior ~= forceshow then
+		if isopen and userinputservice.OverrideMouseIconBehavior ~= forceshow then
+			previousbehavior = previousbehavior or userinputservice.OverrideMouseIconBehavior
 			userinputservice.OverrideMouseIconBehavior = forceshow
 		end
 	end)
 
-	library.hidecursor = hide
+	library.restoremouse = restore
+end
 
-	task.spawn(function()
-		pcall(contentprovider.PreloadAsync, contentprovider, { cursorimage })
-		isloaded = true
-	end)
+local function ispressed(input)
+	return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+end
+
+local function isinside(instance, position)
+	local corner = instance.AbsolutePosition
+	local size = instance.AbsoluteSize
+
+	return position.X >= corner.X
+		and position.Y >= corner.Y
+		and position.X < corner.X + size.X
+		and position.Y < corner.Y + size.Y
 end
 
 local function makedraggable(window)
@@ -199,10 +197,12 @@ local function makedraggable(window)
 	end
 
 	connect(frame.InputBegan, function(input)
-		local ismouse = input.UserInputType == Enum.UserInputType.MouseButton1
-		local istouch = input.UserInputType == Enum.UserInputType.Touch
+		if draginput or not ispressed(input) then
+			return
+		end
 
-		if draginput or not (ismouse or istouch) then
+		-- pressing a tab should switch tabs, not drag the window
+		if window.tabbar.Visible and isinside(window.tabbar, input.Position) then
 			return
 		end
 
@@ -240,10 +240,119 @@ local function makedraggable(window)
 	connect(userinputservice.WindowFocusReleased, stop)
 end
 
+local windowclass = {}
+windowclass.__index = windowclass
+
+-- splits the bar evenly in whole pixels, with a 1px line showing between tabs
+local function layouttabs(window)
+	local count = #window.tabs
+	local width = window.tabholder.AbsoluteSize.X - (count - 1)
+
+	for index, tab in window.tabs do
+		local left = math.floor(width * (index - 1) / count)
+		local right = math.floor(width * index / count)
+
+		tab.button.Position = UDim2.fromOffset(left + index - 1, 0)
+		tab.button.Size = UDim2.new(0, right - left, 1, 0)
+	end
+end
+
+local function updatetab(tab)
+	local isselected = tab.window.selected == tab
+	local color = (isselected or tab.hovered) and library.theme.text or library.theme.textdim
+
+	tab.page.Visible = isselected
+	tab.gradient.Rotation = isselected and 270 or 90
+	tweenservice:Create(tab.label, hovertween, { TextColor3 = color }):Play()
+end
+
+-- adds a tab to the bar, put its elements inside the returned tab.page
+function windowclass:tab(name)
+	-- plain frames instead of buttons, because buttons switch the cursor to a hand
+	local button = create("Frame", {
+		Name = name,
+		Active = true,
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BorderSizePixel = 0,
+		Parent = self.tabholder,
+	})
+
+	local tab = {
+		window = self,
+		name = name,
+		button = button,
+		hovered = false,
+		gradient = create("UIGradient", {
+			Color = ColorSequence.new(library.theme.tablight, library.theme.tabdark),
+			Rotation = 90,
+			Parent = button,
+		}),
+		label = create("TextLabel", {
+			Name = "label",
+			BackgroundTransparency = 1,
+			FontFace = boldfont,
+			Size = UDim2.fromScale(1, 1),
+			Text = name,
+			TextColor3 = library.theme.textdim,
+			TextSize = tabtextsize,
+			TextStrokeColor3 = library.theme.outline,
+			TextStrokeTransparency = 0.5,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			Parent = button,
+		}),
+		page = create("Frame", {
+			Name = name,
+			BackgroundTransparency = 1,
+			Size = UDim2.fromScale(1, 1),
+			Visible = false,
+			Parent = self.content,
+		}),
+	}
+	self.tabs[#self.tabs + 1] = tab
+
+	function tab:select()
+		local previous = self.window.selected
+		self.window.selected = self
+
+		if previous and previous ~= self then
+			updatetab(previous)
+		end
+		updatetab(self)
+	end
+
+	connect(button.InputBegan, function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement then
+			tab.hovered = true
+			updatetab(tab)
+		elseif ispressed(input) then
+			tab:select()
+		end
+	end)
+
+	connect(button.InputEnded, function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement then
+			tab.hovered = false
+			updatetab(tab)
+		end
+	end)
+
+	if #self.tabs == 1 then
+		-- make room for the bar above the content
+		local top = contentpadding * 2 + accentheight + tabbarheight
+		self.tabbar.Visible = true
+		self.contentoutline.Position = UDim2.fromOffset(contentpadding, top)
+		self.contentoutline.Size = UDim2.new(1, -contentpadding * 2, 1, -top - contentpadding)
+		tab:select()
+	end
+
+	layouttabs(self)
+	return tab
+end
+
 function library:window(options)
 	options = options or {}
 
-	local size = options.size or Vector2.new(450, 580)
+	local size = options.size or Vector2.new(500, 600)
 	local viewport = workspace.CurrentCamera.ViewportSize
 
 	local gui = creategui(windoworder)
@@ -275,7 +384,7 @@ function library:window(options)
 	local title = create("TextLabel", {
 		Name = "title",
 		BackgroundTransparency = 1,
-		FontFace = titlefont,
+		FontFace = boldfont,
 		Position = UDim2.fromOffset(edge + 2, 0),
 		Size = UDim2.new(1, -(edge + 2) * 2, 0, titleheight),
 		Text = options.title or "window",
@@ -310,21 +419,43 @@ function library:window(options)
 	local content = createlayer(createlayer(contentoutline, "border", 1), "surface", 1)
 	content.Name = "content"
 
-	local window = {
+	local tabbar = create("Frame", {
+		Name = "tabbar",
+		BackgroundColor3 = library.theme.outline,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(contentpadding, contentpadding + accentheight),
+		Size = UDim2.new(1, -contentpadding * 2, 0, tabbarheight),
+		Visible = false,
+		Parent = background,
+	})
+	local tabborder = createlayer(tabbar, "border", 1)
+	local tabholder = create("Frame", {
+		Name = "tabs",
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(1, 1),
+		Size = UDim2.new(1, -2, 1, -2),
+		Parent = tabborder,
+	})
+
+	local window = setmetatable({
 		gui = gui,
+		tabs = {},
+		tabbar = tabbar,
+		tabholder = tabholder,
+		contentoutline = contentoutline,
 		frame = frame,
 		title = title,
 		content = content,
 		unlockbutton = unlockbutton,
-	}
+	}, windowclass)
 	library.windows[#library.windows + 1] = window
 
 	makedraggable(window)
 
 	gui.Enabled = library.open
 
-	if not library.hidecursor then
-		createcursor()
+	if not library.restoremouse then
+		setupmouse()
 
 		connect(userinputservice.InputBegan, function(input)
 			if input.KeyCode == library.togglekey and not userinputservice:GetFocusedTextBox() then
@@ -354,13 +485,13 @@ function library:unload()
 		connection:Disconnect()
 	end
 
-	if library.hidecursor then
+	if library.restoremouse then
 		if iswindowopen() then
 			setmouseunlocked(false)
 		end
 
-		library.hidecursor()
-		library.hidecursor = nil
+		library.restoremouse()
+		library.restoremouse = nil
 	end
 
 	for _, gui in library.guis do
