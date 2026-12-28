@@ -61,11 +61,9 @@ local subtabareaheight = 36
 local contentpadding = 8
 local rowheight = 18
 local boxsize = 11
-local boxglow = 4 -- how far the glow around a toggle that's on reaches
-local barheight = 20
+local barheight = 16
 local sliderheight = rowheight + barheight + 4 -- the name, the bar and a gap under it
-local emptytextsize = 10 -- a slider's value grows from this to fulltextsize as it fills up
-local fulltextsize = 16
+local valuetextsize = 12
 local cogsize = 12 -- the same size as the image, scaling it would blur it
 local popupwidth = 150
 local popuppadding = 5
@@ -83,7 +81,7 @@ local slidetween = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirect
 local snaptween = TweenInfo.new(0) -- replaces a running tween and finishes right away
 local slidedistance = 8 -- how far pages and windows move while they fade in
 local filltween = TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-local glowtween = TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local cooltween = TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local slidertween = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
@@ -613,27 +611,19 @@ local function updatetoggle(toggle)
 	fadetext(toggle.label, islit and "text" or "textdim")
 end
 
--- turning on grows a white fill that cools down to the accent, with a flash of light around the box
--- turning off shrinks the fill and fades the light
+-- turning on grows a white fill that cools down to the accent, turning off shrinks it
 local function filltoggle(toggle)
 	local fill, value = toggle.fill, toggle.value
 	local fillsize = value and boxsize - 2 or 0
 
 	if value then
 		fill.BackgroundColor3 = library.theme.shine
-		animate(fill, glowtween, { BackgroundColor3 = library.theme.accent })
+		animate(fill, cooltween, { BackgroundColor3 = library.theme.accent })
 	end
 	animate(fill, filltween, {
 		BackgroundTransparency = value and 0 or 1,
 		Size = UDim2.fromOffset(fillsize, fillsize),
 	})
-
-	for _, layer in toggle.glow do
-		if value then
-			layer.BackgroundTransparency = 0.72
-		end
-		animate(layer, glowtween, { BackgroundTransparency = value and 0.95 or 1 })
-	end
 end
 
 function toggleclass:set(value)
@@ -655,14 +645,16 @@ sliderclass.__index = sliderclass
 
 local draggedslider, sliderinput
 
--- moves the fill and makes the value bigger the fuller the slider is
+-- moves the fill and the value, which follows the end of the fill
 local function updateslider(slider, info)
 	local fullness = (slider.value - slider.min) / (slider.max - slider.min)
 	slider.valuelabel.Text = slider.value .. slider.suffix
 
 	animate(slider.fill, info, { Size = UDim2.fromScale(fullness, 1) })
+	-- the same anchor and position keep the value inside the bar at both ends
 	animate(slider.valuelabel, info, {
-		TextSize = math.round(emptytextsize + (fulltextsize - emptytextsize) * fullness),
+		AnchorPoint = Vector2.new(fullness, 0),
+		Position = UDim2.fromScale(fullness, 0),
 	})
 end
 
@@ -756,20 +748,6 @@ function sectionclass:toggle(options)
 	local row = createrow(self, options.name, rowheight)
 	row.Active = true
 
-	-- layers that get bigger, so the light is strongest next to the box
-	local glow = {}
-	for distance = 1, boxglow do
-		glow[distance] = create("Frame", {
-			Name = "glow",
-			BackgroundColor3 = library.theme.glow,
-			BackgroundTransparency = 1,
-			BorderSizePixel = 0,
-			Position = UDim2.fromOffset(-distance, (rowheight - boxsize) / 2 - distance),
-			Size = UDim2.fromOffset(boxsize + distance * 2, boxsize + distance * 2),
-			Parent = row,
-		})
-	end
-
 	local box = create("Frame", {
 		Name = "box",
 		BackgroundColor3 = library.theme.outline,
@@ -803,7 +781,6 @@ function sectionclass:toggle(options)
 		row = row,
 		boxborder = boxborder,
 		fill = fill,
-		glow = glow,
 		label = label,
 	}, toggleclass)
 
@@ -821,7 +798,7 @@ function sectionclass:toggle(options)
 	return toggle
 end
 
--- adds a thick bar with its value in the middle
+-- adds a thick bar with its value in it
 -- options are name, min, max, default, step, suffix and callback
 function sectionclass:slider(options)
 	local min, max = options.min or 0, options.max or 100
@@ -862,8 +839,15 @@ function sectionclass:slider(options)
 	local valuelabel = createlabel(track, "", "text")
 	valuelabel.Name = "value"
 	valuelabel.FontFace = library.boldfont
-	valuelabel.TextXAlignment = Enum.TextXAlignment.Center
+	valuelabel.TextSize = valuetextsize
+	valuelabel.AutomaticSize = Enum.AutomaticSize.X
+	valuelabel.Size = UDim2.fromScale(0, 1)
 	valuelabel.ZIndex = 2
+	create("UIPadding", {
+		PaddingLeft = UDim.new(0, 4),
+		PaddingRight = UDim.new(0, 4),
+		Parent = valuelabel,
+	})
 
 	local slider = setmetatable({
 		min = min,
