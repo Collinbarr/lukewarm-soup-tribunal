@@ -14,8 +14,10 @@ local environment = window:tab("environment")
 local character = window:tab("character")
 local utilities = window:tab("utilities")
 local cosmetics = window:tab("cosmetics")
-local extensions = window:tab("extensions")
-local configs = window:tab("configs", "bottom") -- pinned to the bottom of the sidebar
+
+-- pinned to the bottom of the sidebar
+local extensions = window:tab("extensions", "bottom")
+local configs = window:tab("configs", "bottom")
 
 for _, tab in { combat, render, environment, character } do
 	local general = tab:subtab("general")
