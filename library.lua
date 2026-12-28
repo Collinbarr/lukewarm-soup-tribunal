@@ -31,16 +31,7 @@ local library = {
 	ismenuopen = guiservice.MenuIsOpen, -- roblox's escape menu, everything hides while it's open
 	options = {}, -- every option that's saved in configs, by where it is in the ui
 	theme = {
-		accent = Color3.fromRGB(142, 148, 235), -- periwinkle
-		surface = Color3.fromRGB(51, 51, 52), -- the window
-		section = Color3.fromRGB(51, 51, 52), -- groupboxes and popups
-		well = Color3.fromRGB(41, 41, 42), -- the sunken areas behind tabs and groupboxes
-		control = Color3.fromRGB(34, 34, 35), -- toggles, sliders and fields
-		border = Color3.fromRGB(80, 80, 82),
-		outline = Color3.fromRGB(20, 20, 21),
-		text = Color3.fromRGB(240, 240, 242),
-		textdim = Color3.fromRGB(188, 188, 192),
-		pattern = Color3.fromRGB(157, 157, 255), -- drawn very faintly over the sunken areas
+		-- the colors of the default preset are added below
 		shine = Color3.fromRGB(255, 255, 255),
 		checkerlight = Color3.fromRGB(112, 113, 117),
 		checkerdark = Color3.fromRGB(66, 67, 70),
@@ -57,6 +48,46 @@ local library = {
 		{ key = "text", name = "text" },
 		{ key = "textdim", name = "dim text" },
 		{ key = "pattern", name = "pattern" },
+	},
+	-- the themes that are always there, they can't be changed or deleted
+	presetnames = { "default", "light", "chudvision" },
+	presets = {
+		default = {
+			accent = "9d9dff",
+			surface = "242424",
+			section = "2d2d2d",
+			well = "1f1f1f",
+			control = "363636",
+			border = "333333",
+			outline = "141415",
+			text = "ffffff",
+			textdim = "989898",
+			pattern = "9d9dff", -- drawn very faintly over the sunken areas
+		},
+		light = {
+			accent = "7676ec",
+			surface = "e9e9ee",
+			section = "f3f3f6",
+			well = "dcdce3",
+			control = "ffffff",
+			border = "cfcfd8",
+			outline = "a6a6b4",
+			text = "1b1b22",
+			textdim = "5c5c69",
+			pattern = "3c3cb0",
+		},
+		chudvision = {
+			accent = "f26a1b",
+			surface = "323232",
+			section = "323232",
+			well = "2e2e2e",
+			control = "2a2a2a",
+			border = "595959",
+			outline = "1e1e1e",
+			text = "f2f2f2",
+			textdim = "c6c6c6",
+			pattern = "2e2e2e", -- the same as the background, so there's no pattern
+		},
 	},
 	-- what each game's folder is called, by place id
 	games = {
@@ -109,9 +140,6 @@ local shadowsize = 24 -- how far the window's shadow reaches
 local cogsize = 12 -- the same size as the image, scaling it would blur it
 local popupwidth = 150
 local menuwidth = 96 -- right click menus
-local watermarkheight = 26
-local hotkeylistwidth = 180
-local hotkeylistheader = 26 -- the height of the hotkey overlay when nothing is active
 local keyheight = 16 -- the box that shows a hotkey
 local popuppadding = 5
 local popupgap = 4
@@ -124,11 +152,10 @@ local shineglow = 12 -- how far the glow reaches above and below the accent bar
 local sectionshinewidth = 100
 local sectionshineglow = 6
 local shinetween = TweenInfo.new(4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, false, 1)
-local opentween = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local pagetween = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 local slidetween = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 local snaptween = TweenInfo.new(0) -- replaces a running tween and finishes right away
-local slidedistance = 8 -- how far pages and windows move while they fade in
+local slidedistance = 8 -- how far pages move while they fade in
 local filltween = TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 local slidertween = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -210,17 +237,28 @@ local shadowimage = getimage("shadow.png", "rbxassetid://120339600492523")
 local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
 local overlayorder = -11
 
+for key, hex in library.presets.default do
+	library.theme[key] = Color3.fromHex(hex)
+end
+
 -- the colors that are mixed from the ones in library.themecolors
 local function mixcolors()
 	local theme = library.theme
 	local white, black = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
 
+	local function isbright(color)
+		return color.R * 0.3 + color.G * 0.59 + color.B * 0.11 > 0.5
+	end
+	local islight = isbright(theme.section)
+
 	theme.glow = theme.accent:Lerp(white, 0.35)
-	theme.raised = theme.surface:Lerp(white, 0.07) -- buttons and the selected tab
-	theme.rowdark = theme.section:Lerp(black, 0.18) -- the rows of lists and dropdowns take turns
+	theme.raised = theme.surface:Lerp(white, islight and 0.6 or 0.07) -- buttons and the selected tab
+	theme.rowdark = theme.section:Lerp(black, islight and 0.06 or 0.18) -- the rows of lists and dropdowns take turns
 	theme.rowlight = theme.section:Lerp(white, 0.03)
-	theme.rowhover = theme.section:Lerp(white, 0.1)
+	theme.rowhover = theme.section:Lerp(islight and black or white, 0.1)
 	theme.rowselected = theme.section:Lerp(theme.accent, 0.2)
+	theme.textshine = islight and theme.glow or white -- white text can't be seen on a light window
+	theme.textoutline = isbright(theme.text) and theme.outline or theme.section -- dark text gets a light outline
 end
 
 mixcolors()
@@ -457,7 +495,7 @@ local function makedraggable(window)
 
 		draginput = input
 		dragstart = getpointer(input)
-		framestart = Vector2.new(frame.Position.X.Offset, frame.Position.Y.Offset)
+		framestart = frame.AbsolutePosition - gui.AbsolutePosition
 	end)
 
 	-- moves once per frame with the newest pointer position, right before drawing
@@ -472,6 +510,11 @@ local function makedraggable(window)
 		end
 
 		local target = framestart + getpointer(draginput) - dragstart
+		if window.setposition then
+			window:setposition(target.X, target.Y)
+			return
+		end
+
 		local limit = gui.AbsoluteSize - frame.AbsoluteSize
 
 		frame.Position = UDim2.fromOffset(
@@ -566,7 +609,7 @@ local function createlabel(parent, text, color)
 		Parent = parent,
 	})
 	create("UIStroke", {
-		Color = "outline",
+		Color = "textoutline",
 		Thickness = 1,
 		Transparency = 0.2,
 		Parent = label,
@@ -684,7 +727,7 @@ end
 
 -- the same shine for text, a glowing white copy on top that only shows where the light is
 local function createtextshine(label, text)
-	local copy = createlabel(label, text, "shine")
+	local copy = createlabel(label, text, "textshine")
 	copy.Name = "shine"
 	copy.FontFace = label.FontFace
 
@@ -1293,7 +1336,9 @@ local function createrow(section, name, height)
 		Parent = section.body,
 	})
 	section.height = section.height + height
-	section.frame.Size = UDim2.new(1, 0, 0, section.top + section.height + section.bottom)
+	if not section.isfilled then
+		section.frame.Size = UDim2.new(1, 0, 0, section.top + section.height + section.bottom)
+	end
 
 	local popup = section.window.popup
 	if popup and popup.section == section then
@@ -1666,6 +1711,15 @@ function sectionclass:list(options)
 	local rows = options.rows or listrows
 	local frame, surface = createfield(self, options.name, rows * rowheight + 4)
 	self.window.pressables[#self.window.pressables + 1] = frame
+
+	-- makes the section as tall as the page, with the list taking up what's left
+	if options.fill then
+		local row = frame.Parent
+		self.isfilled = true
+		self.frame.Size = UDim2.fromScale(1, 1)
+		row.Size = UDim2.new(1, -sectionpadding * 2, 1, -row.Position.Y.Offset - self.bottom)
+		frame.Size = UDim2.new(1, 0, 1, -rowheight - fieldgap)
+	end
 
 	paint(surface, "BackgroundColor3", "rowdark")
 	local list = createchoice(self.window, surface, options.multi)
@@ -2932,31 +2986,6 @@ windowclass.__index = windowclass
 
 -- fades and slides the window in or out
 -- it only sits in the canvas group while fading, because text in one can look softer
-function windowclass:animateopen(isopen)
-	local gui, frame, group = self.gui, self.frame, self.group
-
-	gui.Enabled = true
-	frame.Parent = group
-
-	local tween = tweenservice:Create(group, opentween, {
-		GroupTransparency = isopen and 0 or 1,
-		Position = UDim2.fromOffset(0, isopen and 0 or slidedistance),
-	})
-	tween.Completed:Once(function(state)
-		if state ~= Enum.PlaybackState.Completed then
-			return -- another open or close took over
-		end
-
-		if isopen then
-			frame.Parent = gui
-		else
-			gui.Enabled = false
-		end
-	end)
-	tween:Play()
-end
-
--- adds a tab to the sidebar, side is "top" or "bottom"
 function windowclass:tab(name, side)
 	side = side or "top"
 	if side ~= "top" and side ~= "bottom" then
@@ -2967,20 +2996,10 @@ function windowclass:tab(name, side)
 end
 
 -- the frame of a window or overlay, with an accent bar on top and a shadow around it
--- it starts hidden, windowclass.animateopen shows it
+-- it starts hidden, updatevisibility shows it
 local function createpanel(order, position, size, glintwidth, glow, shinepart)
 	local gui = creategui(order)
 	gui.Enabled = false
-
-	local group = create("CanvasGroup", {
-		Name = "fade",
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		GroupTransparency = 1,
-		Position = UDim2.fromOffset(0, slidedistance),
-		Size = UDim2.fromScale(1, 1),
-		Parent = gui,
-	})
 
 	local frame = create("Frame", {
 		Name = "window",
@@ -2989,7 +3008,7 @@ local function createpanel(order, position, size, glintwidth, glow, shinepart)
 		BorderSizePixel = 0,
 		Position = UDim2.fromOffset(position.X, position.Y),
 		Size = UDim2.fromOffset(size.X, size.Y),
-		Parent = group,
+		Parent = gui,
 	})
 
 	-- a soft shadow around the window, the layers after it cover its middle
@@ -3017,7 +3036,7 @@ local function createpanel(order, position, size, glintwidth, glow, shinepart)
 	})
 	createshine(bar, glintwidth, glow, shinepart)
 
-	return gui, group, frame, surface
+	return gui, frame, surface
 end
 
 -- puts text with its second half in the accent color on a label, and keeps it up to date with the theme
@@ -3031,22 +3050,14 @@ local function setaccenttext(label, firsthalf, secondhalf)
 	themehooks[#themehooks + 1] = update
 end
 
--- shows or hides everything that should be, with an animation for what changed
+-- shows or hides everything that should be
 local function updatevisibility()
 	for _, window in library.windows do
-		local isvisible = library.open and not library.ismenuopen
-		if window.isshown ~= isvisible then
-			window.isshown = isvisible
-			window:animateopen(isvisible)
-		end
+		window.gui.Enabled = library.open and not library.ismenuopen
 	end
 
 	for _, overlay in library.overlays do
-		local isvisible = overlay.enabled and not library.ismenuopen
-		if overlay.isshown ~= isvisible then
-			overlay.isshown = isvisible
-			overlay:animateopen(isvisible)
-		end
+		overlay.gui.Enabled = overlay.enabled and not overlay.isempty and not library.ismenuopen
 		overlay.frame.Active = library.open -- clicks go through to the game while the ui is closed
 	end
 end
@@ -3067,84 +3078,215 @@ connect(guiservice.MenuClosed, function()
 	setmenuopen(false)
 end)
 
-local overlayclass = { animateopen = windowclass.animateopen }
-overlayclass.__index = overlayclass
+do
+	local watermarkheight = 26
+	local watermarkgap = 13 -- space between the parts, with a line in the middle
+	local listwidth = 180
+	local listheader = 26 -- the height of the hotkey overlay when nothing is active
+	local springspeed = 22
+	local fadespeed = 34
 
-function overlayclass:setvisible(isvisible)
-	self.enabled = isvisible
-	updatevisibility()
-end
-
--- moves the overlay, keeping it on the screen
-function overlayclass:setposition(x, y)
-	local limit = workspace.CurrentCamera.ViewportSize - Vector2.new(self.width, self.height)
-	self.frame.Position = UDim2.fromOffset(
-		math.round(math.clamp(x, 0, math.max(limit.X, 0))),
-		math.round(math.clamp(y, 0, math.max(limit.Y, 0)))
-	)
-end
-
--- overlays on the right side of the screen grow to the left
-function overlayclass:resize(width, height)
-	local x, y = self.frame.Position.X.Offset, self.frame.Position.Y.Offset
-	if x + self.width / 2 > workspace.CurrentCamera.ViewportSize.X / 2 then
-		x = x + self.width - width
+	-- a value that moves smoothly to its goal at any frame rate, and keeps its speed when the goal changes
+	local function createspring(value, speed)
+		return { value = value, goal = value, velocity = 0, speed = speed or springspeed }
 	end
 
-	self.width, self.height = width, height
-	animate(self.frame, slidetween, { Size = UDim2.fromOffset(width, height) })
-	self:setposition(x, y)
-end
+	local function snapspring(spring, value)
+		spring.value, spring.goal, spring.velocity = value, value, 0
+	end
 
-function overlayclass:getsaved()
-	return { x = self.frame.Position.X.Offset, y = self.frame.Position.Y.Offset }
-end
+	-- returns if it's still moving
+	local function stepspring(spring, delta)
+		local offset = spring.value - spring.goal
+		if offset == 0 and spring.velocity == 0 then
+			return false
+		end
 
-function overlayclass:setsaved(saved)
-	self:setposition(tonumber(saved.x) or 0, tonumber(saved.y) or 0)
-end
+		local push = (spring.velocity + spring.speed * offset) * delta
+		local decay = math.exp(-spring.speed * delta)
+		spring.velocity = (spring.velocity - spring.speed * push) * decay
+		spring.value = spring.goal + (offset + push) * decay
 
--- a small panel that stays on the screen when the ui is closed, it can be dragged while the ui is open
-local function createoverlay(name, position, width, height)
-	local size = Vector2.new(width, height)
-	local gui, group, frame, surface =
-		createpanel(overlayorder, position, size, sectionshinewidth, sectionshineglow, "overlays")
+		if math.abs(spring.value - spring.goal) < 0.005 and math.abs(spring.velocity) < 0.1 then
+			snapspring(spring, spring.goal)
+			return false
+		end
+		return true
+	end
 
-	local overlay = setmetatable({
-		gui = gui,
-		group = group,
-		frame = frame,
-		surface = surface,
-		width = width,
-		height = height,
-		pressables = {}, -- none, all of it can be dragged
-		enabled = true,
-	}, overlayclass)
-	library.overlays[#library.overlays + 1] = overlay
-	library.options["overlays/" .. name] = overlay -- configs save where it is
+	local function setlabelalpha(label, alpha)
+		label.TextTransparency = 1 - alpha
+		label.UIStroke.Transparency = 1 - alpha * 0.8
+	end
 
-	overlay:setposition(position.X, position.Y)
-	makedraggable(overlay)
-	return overlay
-end
+	local overlayclass = {}
+	overlayclass.__index = overlayclass
 
--- shows the title, fps, ping and time in the top right, options are title and accenttitle
--- overlay:setvisible(false) hides it
-function library:watermark(options)
-	options = options or {}
-	local firsthalf, secondhalf = options.title or "spectral", options.accenttitle or "scripts"
-	local viewport = workspace.CurrentCamera.ViewportSize
-	local overlay = createoverlay("watermark", Vector2.new(viewport.X - 210, 10), 200, watermarkheight)
+	function overlayclass:setvisible(isvisible)
+		self.enabled = isvisible
+		updatevisibility()
+	end
 
-	local title = createlabel(overlay.surface, "", "text")
-	title.AutomaticSize = Enum.AutomaticSize.X
-	title.FontFace = library.boldfont
-	title.Position = UDim2.fromOffset(edge, accentheight - 1)
-	title.Size = UDim2.new(0, 0, 1, -accentheight)
-	setaccenttext(title, firsthalf, secondhalf)
+	-- 100 is solid and 0 is invisible
+	function overlayclass:setopacity(percent)
+		self.opacity = math.clamp(percent, 0, 100)
+		self.group.GroupTransparency = 1 - self.opacity / 100
+		-- fading everything as one costs a little, so it's only used when it's needed
+		self.frame.Parent = self.opacity < 100 and self.group or self.holder
+	end
 
-	local info = createlabel(overlay.surface, "", "textdim")
-	info.Size = UDim2.new(0, 0, 1, -accentheight)
+	-- chooses what the overlay shows, parts is a list with any of overlay.allparts
+	function overlayclass:setparts(parts)
+		self.parts = table.clone(parts)
+		self.update()
+	end
+
+	-- moves the overlay, keeping it on the screen
+	function overlayclass:setposition(x, y)
+		local viewport = workspace.CurrentCamera.ViewportSize
+		local limit = viewport - self.size
+		x = math.round(math.clamp(x, 0, math.max(limit.X, 0)))
+		y = math.round(math.clamp(y, 0, math.max(limit.Y, 0)))
+
+		self.position = Vector2.new(x, y)
+		self.viewport = viewport
+		self.isright = x + self.size.X / 2 > viewport.X / 2
+		self:place()
+	end
+
+	function overlayclass:place()
+		local position = UDim2.fromOffset(self.position.X - shadowsize, self.position.Y - shadowsize)
+		self.holder.Position = position
+		self.group.Position = position
+	end
+
+	-- overlays on the right side of the screen grow to the left
+	function overlayclass:resize()
+		local size = Vector2.new(math.round(self.width.value), math.round(self.height.value))
+		if size == self.size then
+			return
+		end
+
+		if self.isright then
+			self.position = self.position + Vector2.new(self.size.X - size.X, 0)
+		end
+		self.size = size
+		self.frame.Size = UDim2.fromOffset(size.X, size.Y)
+
+		-- the group is redrawn from scratch when its size changes, so it only grows, in big steps
+		local old = self.group.Size
+		self.group.Size = UDim2.fromOffset(
+			math.max(old.X.Offset, math.ceil((size.X + shadowsize * 2) / 64) * 64),
+			math.max(old.Y.Offset, math.ceil((size.Y + shadowsize * 2) / 64) * 64)
+		)
+		self:place()
+	end
+
+	-- draws the springs' values, delta is the time since the last frame
+	function overlayclass:step(delta)
+		local ismoving = false
+		for _, spring in self.springs do
+			ismoving = stepspring(spring, delta) or ismoving
+		end
+		self.ismoving = ismoving
+		self.draw()
+		self:resize()
+	end
+
+	function overlayclass:addspring(value, speed)
+		local spring = createspring(value, speed)
+		self.springs[#self.springs + 1] = spring
+		return spring
+	end
+
+	function overlayclass:setgoal(spring, goal)
+		if self.shouldsnap then
+			snapspring(spring, goal)
+			self.ismoving = true
+		elseif spring.goal ~= goal then
+			spring.goal = goal
+			self.ismoving = true
+		end
+	end
+
+	-- the distance to the right edge is saved on that side, so it fits with any width or screen
+	function overlayclass:getsaved()
+		local right = self.viewport.X - self.position.X - self.size.X
+		return { x = self.position.X, y = self.position.Y, right = self.isright and right or nil }
+	end
+
+	function overlayclass:setsaved(saved)
+		local x, right = tonumber(saved.x) or 0, tonumber(saved.right)
+		if right then
+			x = workspace.CurrentCamera.ViewportSize.X - right - self.size.X
+		end
+		self:setposition(x, tonumber(saved.y) or 0)
+	end
+
+	-- a small panel that stays on the screen when the ui is closed, it can be dragged while the ui is open
+	local function createoverlay(name, position, width, height, parts)
+		local size = Vector2.new(width, height)
+		local gui, frame, surface =
+			createpanel(overlayorder, Vector2.zero, size, sectionshinewidth, sectionshineglow, "overlays")
+
+		local function createholder(class)
+			return create(class, {
+				Name = "holder",
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(width + shadowsize * 2, height + shadowsize * 2),
+				Parent = gui,
+			})
+		end
+
+		local content = createlayer(surface, "surface", 0, accentheight, 0, 0)
+		content.BackgroundTransparency = 1
+		content.ClipsDescendants = true
+
+		local overlay = setmetatable({
+			gui = gui,
+			holder = createholder("Frame"),
+			group = createholder("CanvasGroup"),
+			frame = frame,
+			content = content,
+			size = size,
+			springs = {},
+			parts = table.clone(parts),
+			allparts = parts,
+			pressables = {}, -- none, all of it can be dragged
+			enabled = true,
+			shouldsnap = true, -- until everything has loaded
+		}, overlayclass)
+		overlay.width = overlay:addspring(width)
+		overlay.height = overlay:addspring(height)
+		library.overlays[#library.overlays + 1] = overlay
+		library.options["overlays/" .. name] = overlay -- configs save where it is
+
+		frame.Position = UDim2.fromOffset(shadowsize, shadowsize)
+		overlay:setopacity(100)
+		overlay:setposition(position.X, position.Y)
+		makedraggable(overlay)
+		task.delay(0.5, function()
+			overlay.shouldsnap = false
+		end)
+		return overlay
+	end
+
+	connect(runservice.RenderStepped, function(delta)
+		for _, overlay in library.overlays do
+			if overlay.ismoving then
+				overlay:step(delta)
+			end
+		end
+	end)
+
+	-- stays at the same distance from the closest side when the game window is resized
+	connect(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), function()
+		for _, overlay in library.overlays do
+			local change = workspace.CurrentCamera.ViewportSize.X - overlay.viewport.X
+			overlay:setposition(overlay.position.X + (overlay.isright and change or 0), overlay.position.Y)
+		end
+	end)
 
 	local function getping()
 		local isfound, ping = pcall(function()
@@ -3153,120 +3295,232 @@ function library:watermark(options)
 		return isfound and ping or 0
 	end
 
-	local function update(fps)
-		local clock = string.lower((string.gsub(os.date("%I:%M %p"), "^0", "")))
-		info.Text = string.format("~ %d fps ~ %d ms ~ %s", fps, getping(), clock)
+	-- shows the title, build, fps, ping and time in the top right
+	-- options are title, accenttitle and build, see overlayclass for what it can do
+	function library:watermark(options)
+		options = options or {}
+		local viewport = workspace.CurrentCamera.ViewportSize
+		local position = Vector2.new(viewport.X - 210, 10)
+		local allparts = { "title", "build", "fps", "ping", "time" }
+		local overlay = createoverlay("watermark", position, 200, watermarkheight, allparts)
+		local parts, partsbyname = {}, {}
 
-		local left = edge + title.TextBounds.X + 5
-		info.Position = UDim2.fromOffset(left, accentheight - 1)
-		local width = math.ceil(left + info.TextBounds.X + edge + 4) -- 4 for the borders
-		if width ~= overlay.width then
-			overlay:resize(width, watermarkheight)
-		end
-	end
-
-	local frames, started = 0, os.clock()
-	connect(runservice.RenderStepped, function()
-		frames = frames + 1
-		local passed = os.clock() - started
-		if passed >= 0.5 then
-			update(math.round(frames / passed))
-			frames, started = 0, os.clock()
-		end
-	end)
-
-	update(0)
-	updatevisibility()
-	return overlay
-end
-
--- a list of the hotkeys that are active right now, overlay:setvisible(false) hides it
-function library:hotkeylist()
-	local viewport = workspace.CurrentCamera.ViewportSize
-	local position = Vector2.new(10, math.floor(viewport.Y * 0.4))
-	local overlay = createoverlay("hotkeys", position, hotkeylistwidth, hotkeylistheader)
-
-	local title = createlabel(overlay.surface, "hotkeys", "text")
-	title.FontFace = library.boldfont
-	title.Position = UDim2.fromOffset(0, accentheight - 1)
-	title.Size = UDim2.new(1, 0, 0, hotkeylistheader - accentheight - 4)
-	title.TextXAlignment = Enum.TextXAlignment.Center
-
-	local clip = createlayer(overlay.surface, "surface", 0, accentheight, 0, 0)
-	clip.BackgroundTransparency = 1
-	clip.ClipsDescendants = true
-
-	local rows = {} -- by hotkey, made the first time it's active
-
-	local function createhotkeyrow(hotkey)
-		local frame = create("Frame", {
-			Name = hotkey.name,
-			BackgroundTransparency = 1,
-			Size = UDim2.new(1, -edge * 2, 0, rowheight),
-			Visible = false,
-			Parent = clip,
-		})
-		local name = createlabel(frame, hotkey.name, "text")
-		local value = createlabel(frame, "", "accent")
-		value.TextXAlignment = Enum.TextXAlignment.Right
-
-		for _, label in { name, value } do
-			label.TextTransparency, label.UIStroke.Transparency = 1, 1
-		end
-		return { frame = frame, name = name, value = value, isshown = false }
-	end
-
-	local function showrow(row, isshown)
-		row.isshown = isshown
-		for _, label in { row.name, row.value } do
-			animate(label, slidetween, { TextTransparency = isshown and 0 or 1 })
-			animate(label.UIStroke, slidetween, { Transparency = isshown and 0.2 or 1 })
-		end
-	end
-
-	local function update()
-		local count = 0
-		for _, hotkey in hotkeys do
-			local row = rows[hotkey]
-			local isshown = hotkey.active and (hotkey.key ~= nil or hotkey.mode == "always")
-
-			if isshown then
-				local y = hotkeylistheader - accentheight - 4 + count * rowheight
-				count = count + 1
-
-				if not row then
-					row = createhotkeyrow(hotkey)
-					rows[hotkey] = row
+		function overlay.update()
+			local x, count = edge, 0
+			for _, part in parts do
+				local isvisible = table.find(overlay.parts, part.name) ~= nil
+				if isvisible then
+					if part.alpha.value == 0 then
+						snapspring(part.x, x) -- fades in where it belongs
+					end
+					overlay:setgoal(part.x, x)
+					x = x + part.width + watermarkgap
 				end
-				if not row.isshown then
-					row.frame.Position = UDim2.fromOffset(edge - rowslide, y)
-					row.frame.Visible = true
-					showrow(row, true)
-				end
-				-- the same text style as the top right of the window
-				row.value.Text = hotkey.key and getkeyname(hotkey.key) .. " ~ " .. hotkey.mode or hotkey.mode
-				animate(row.frame, slidetween, { Position = UDim2.fromOffset(edge, y) })
-			elseif row and row.isshown then
-				showrow(row, false)
-				local tween = animate(row.frame, slidetween, {
-					Position = UDim2.fromOffset(edge + rowslide, row.frame.Position.Y.Offset),
-				})
-				tween.Completed:Once(function()
-					row.frame.Visible = row.isshown
-				end)
+				overlay:setgoal(part.alpha, isvisible and 1 or 0)
+				overlay:setgoal(part.linealpha, isvisible and count > 0 and 1 or 0)
+				count = count + (isvisible and 1 or 0)
+			end
+
+			if count > 0 then
+				overlay:setgoal(overlay.width, x - watermarkgap + edge + 4) -- 4 for the borders
+			end
+			if overlay.isempty ~= (count == 0) then
+				overlay.isempty = count == 0
+				updatevisibility()
 			end
 		end
 
-		local height = hotkeylistheader + (count > 0 and count * rowheight + 4 or 0)
-		if height ~= overlay.height then
-			overlay:resize(hotkeylistwidth, height)
+		function overlay.draw()
+			for _, part in parts do
+				part.frame.Visible = part.alpha.value > 0.01
+				part.frame.Position = UDim2.fromOffset(math.round(part.x.value), -1)
+				part.line.BackgroundTransparency = 1 - part.linealpha.value * 0.45
+				setlabelalpha(part.label, part.alpha.value)
+			end
 		end
+
+		for _, name in allparts do
+			local frame = create("Frame", {
+				Name = name,
+				BackgroundTransparency = 1,
+				Size = UDim2.new(0, 400, 1, 0),
+				Parent = overlay.content,
+			})
+			local part = {
+				name = name,
+				frame = frame,
+				label = createlabel(frame, "", "textdim"),
+				line = create("Frame", {
+					Name = "line",
+					BackgroundColor3 = "textdim",
+					BorderSizePixel = 0,
+					Position = UDim2.new(0, -7, 0.5, -5),
+					Size = UDim2.fromOffset(1, 12),
+					Parent = frame,
+				}),
+				width = 0,
+				extratime = 0,
+				x = overlay:addspring(edge),
+				alpha = overlay:addspring(0, fadespeed),
+				linealpha = overlay:addspring(0, fadespeed),
+			}
+			parts[#parts + 1] = part
+			partsbyname[name] = part
+
+			connect(part.label:GetPropertyChangedSignal("TextBounds"), function()
+				local width = math.ceil(part.label.TextBounds.X)
+				if width > part.width then
+					part.width = width
+					overlay.update()
+				end
+			end)
+		end
+
+		local title = partsbyname.title.label
+		title.FontFace = library.boldfont
+		paint(title, "TextColor3", "text")
+		setaccenttext(title, options.title or "spectral", options.accenttitle or "scripts")
+		setaccenttext(partsbyname.build.label, "build ~ ", options.build or "developer")
+
+		local function settext(name, text)
+			local part = partsbyname[name]
+			part.label.Text = text
+
+			-- shrinks only after it's been shorter for a while, so 99 and 100 taking turns doesn't move anything
+			local width = math.ceil(part.label.TextBounds.X)
+			part.extratime = width < part.width and part.extratime + 1 or 0
+			if width > part.width or part.extratime > 6 then
+				part.width, part.extratime = width, 0
+				overlay.update()
+			end
+		end
+
+		local function updatetexts(fps)
+			settext("fps", string.format("%d fps", fps))
+			settext("ping", string.format("%d ms", getping()))
+			settext("time", string.lower((string.gsub(os.date("%I:%M %p"), "^0", ""))))
+		end
+
+		local frames, started = 0, os.clock()
+		connect(runservice.RenderStepped, function()
+			frames = frames + 1
+			local passed = os.clock() - started
+			if passed >= 0.5 then
+				updatetexts(math.round(frames / passed))
+				frames, started = 0, os.clock()
+			end
+		end)
+
+		updatetexts(0)
+		overlay.update()
+		overlay:step(0)
+		overlay:setposition(position.X + 200 - overlay.size.X, position.Y)
+		updatevisibility()
+		return overlay
 	end
 
-	hotkeyhooks[#hotkeyhooks + 1] = update
-	update()
-	updatevisibility()
-	return overlay
+	-- a list of the hotkeys that are active right now, "inactive" is a part that shows the others too
+	function library:hotkeylist()
+		local viewport = workspace.CurrentCamera.ViewportSize
+		local position = Vector2.new(10, math.floor(viewport.Y * 0.4))
+		local overlay = createoverlay("hotkeys", position, listwidth, listheader, { "key", "mode", "inactive" })
+		overlay.parts = { "key", "mode" }
+
+		local title = createlabel(overlay.content, "hotkeys", "text")
+		title.FontFace = library.boldfont
+		title.Position = UDim2.fromOffset(0, -1)
+		title.Size = UDim2.new(1, 0, 0, listheader - accentheight - 4)
+		title.TextXAlignment = Enum.TextXAlignment.Center
+
+		local rows = {} -- by hotkey, made the first time it's shown
+
+		local function createhotkeyrow(hotkey)
+			local frame = create("Frame", {
+				Name = hotkey.name,
+				BackgroundTransparency = 1,
+				Size = UDim2.new(1, -edge * 2, 0, rowheight),
+				Visible = false,
+				Parent = overlay.content,
+			})
+			local value = createlabel(frame, "", "accent")
+			value.TextXAlignment = Enum.TextXAlignment.Right
+			local row = {
+				frame = frame,
+				name = createlabel(frame, hotkey.name, "text"),
+				value = value,
+				islit = true,
+				y = overlay:addspring(0),
+				alpha = overlay:addspring(0, fadespeed),
+			}
+			rows[hotkey] = row
+
+			for _, label in { row.name, value } do
+				connect(label:GetPropertyChangedSignal("TextBounds"), function()
+					overlay.update()
+				end)
+			end
+			return row
+		end
+
+		function overlay.update()
+			local hasinactive = table.find(overlay.parts, "inactive")
+			local haskey, hasmode = table.find(overlay.parts, "key"), table.find(overlay.parts, "mode")
+			local count, width = 0, listwidth
+
+			for _, hotkey in hotkeys do
+				local row = rows[hotkey]
+				local isvisible = (hotkey.active or hasinactive) and (hotkey.key ~= nil or hotkey.mode == "always")
+
+				if isvisible then
+					row = row or createhotkeyrow(hotkey)
+					local y = listheader - accentheight - 4 + count * rowheight
+					count = count + 1
+
+					if row.alpha.value == 0 then
+						snapspring(row.y, y) -- fades in where it belongs
+					end
+					overlay:setgoal(row.y, y)
+
+					local texts = {}
+					if haskey and hotkey.key then
+						texts[1] = getkeyname(hotkey.key)
+					end
+					if hasmode then
+						texts[#texts + 1] = hotkey.mode
+					end
+					row.value.Text = table.concat(texts, " ~ ")
+
+					if row.islit ~= hotkey.active then
+						row.islit = hotkey.active
+						fadetext(row.name, row.islit and "text" or "textdim")
+						fadetext(row.value, row.islit and "accent" or "textdim")
+					end
+					local textwidth = row.name.TextBounds.X + row.value.TextBounds.X
+					width = math.max(width, math.ceil(textwidth) + edge * 2 + 20)
+				end
+				if row then
+					overlay:setgoal(row.alpha, isvisible and 1 or 0)
+				end
+			end
+
+			overlay:setgoal(overlay.width, width)
+			overlay:setgoal(overlay.height, listheader + (count > 0 and count * rowheight + 4 or 0))
+		end
+
+		function overlay.draw()
+			for _, row in rows do
+				row.frame.Visible = row.alpha.value > 0.01
+				row.frame.Position = UDim2.fromOffset(edge, math.round(row.y.value))
+				setlabelalpha(row.name, row.alpha.value)
+				setlabelalpha(row.value, row.alpha.value)
+			end
+		end
+
+		hotkeyhooks[#hotkeyhooks + 1] = overlay.update
+		overlay.update()
+		updatevisibility()
+		return overlay
+	end
 end
 
 function library:window(options)
@@ -3279,7 +3533,7 @@ function library:window(options)
 		math.max(math.floor((viewport.X - size.X) / 2), 0),
 		math.max(math.floor((viewport.Y - size.Y) / 2), 0)
 	)
-	local gui, group, frame, surface = createpanel(windoworder, position, size, shinewidth, shineglow, "accent bar")
+	local gui, frame, surface = createpanel(windoworder, position, size, shinewidth, shineglow, "accent bar")
 
 	local unlockbutton = create("TextButton", {
 		Name = "unlockmouse",
@@ -3345,7 +3599,6 @@ function library:window(options)
 
 	local window = setmetatable({
 		gui = gui,
-		group = group,
 		frame = frame,
 		title = title,
 		tabs = {},
@@ -3462,8 +3715,6 @@ do
 		return colors
 	end
 
-	local defaulttheme = getthemecolors()
-
 	-- the functions below return false and a reason when something goes wrong
 	-- a name becomes a file name, so it can only have characters that are safe in one
 	local function getpath(folder, name)
@@ -3529,6 +3780,11 @@ do
 		return names
 	end
 
+	local function getpreset(name)
+		local _, presetname = getpath(themefolder, name)
+		return library.presets[presetname]
+	end
+
 	local noconfigs = "this game has no config folder"
 
 	-- saves every option's value to the folder of the game you're in
@@ -3578,8 +3834,8 @@ do
 	end
 
 	function library:savetheme(name)
-		if getpath(themefolder, name) == themefolder .. "/default.json" then
-			return false, "default can't be changed"
+		if getpreset(name) then
+			return false, "presets can't be changed"
 		end
 
 		local values = {}
@@ -3589,14 +3845,11 @@ do
 		return savefile(themefolder, name, values)
 	end
 
-	-- "default" is built in
 	function library:loadtheme(name)
-		if getpath(themefolder, name) == themefolder .. "/default.json" then
-			library:settheme(defaulttheme)
-			return true, "loaded default"
+		local values, message = getpreset(name), "loaded preset"
+		if not values then
+			values, message = loadfile(themefolder, name)
 		end
-
-		local values, message = loadfile(themefolder, name)
 		if not values then
 			return false, message
 		end
@@ -3611,15 +3864,19 @@ do
 	end
 
 	function library:deletetheme(name)
-		if getpath(themefolder, name) == themefolder .. "/default.json" then
-			return false, "default can't be deleted"
+		if getpreset(name) then
+			return false, "presets can't be deleted"
 		end
 		return deletefile(themefolder, name)
 	end
 
 	function library:getthemes()
-		local names = getnames(themefolder)
-		table.insert(names, 1, "default")
+		local names = table.clone(library.presetnames)
+		for _, name in getnames(themefolder) do
+			if not library.presets[name] then
+				names[#names + 1] = name
+			end
+		end
 		return names
 	end
 
@@ -3634,6 +3891,7 @@ do
 			name = "saved " .. name .. "s",
 			items = actions.get(),
 			rows = actions.rows,
+			fill = actions.fill,
 			callback = function(value)
 				if value then
 					field:set(value)
@@ -3687,7 +3945,7 @@ do
 	-- fills a tab or subtab with everything for saving and loading configs
 	function tabclass:configmenu()
 		createfilemenu(self:section("configs", "left"), self:section("manage", "right"), "config", {
-			rows = 12,
+			fill = true,
 			hint = gamename or noconfigs,
 			get = function()
 				return library:getconfigs()

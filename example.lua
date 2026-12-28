@@ -138,23 +138,40 @@ shine:dropdown({
 })
 
 -- these stay on the screen when the ui is closed, drag them while it's open
-local watermark = library:watermark({ title = "spectral", accenttitle = "scripts" })
+local watermark = library:watermark({ title = "spectral", accenttitle = "scripts", build = "developer" })
 local hotkeylist = library:hotkeylist()
 
-local overlays = uisettings:section("overlays", "right")
-overlays:toggle({
-	name = "watermark",
-	default = true,
-	callback = function(value)
-		watermark:setvisible(value)
-	end,
-})
-overlays:toggle({
-	name = "hotkeys",
-	default = true,
-	callback = function(value)
-		hotkeylist:setvisible(value)
-	end,
-})
+local function addsettings(name, overlay)
+	local section = uisettings:section(name, "right")
+	section:toggle({
+		name = "enabled",
+		default = true,
+		callback = function(value)
+			overlay:setvisible(value)
+		end,
+	})
+	section:dropdown({
+		name = "shows",
+		items = overlay.allparts,
+		default = overlay.parts,
+		multi = true,
+		callback = function(parts)
+			overlay:setparts(parts)
+		end,
+	})
+	section:slider({
+		name = "opacity",
+		min = 10,
+		max = 100,
+		default = 100,
+		suffix = "%",
+		callback = function(value)
+			overlay:setopacity(value)
+		end,
+	})
+end
+
+addsettings("watermark", watermark)
+addsettings("hotkey list", hotkeylist)
 
 -- library:unload() removes everything
