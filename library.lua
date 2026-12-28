@@ -4151,6 +4151,374 @@ do
 	end
 end
 
+do
+	local studsize = 31 -- how many pixels tall a stud is in the preview
+	local fieldofview = 30
+	local black = Color3.new(0, 0, 0)
+	local previewparts = { "box", "name", "health", "distance", "item", "skeleton", "chams" }
+
+	-- a blocky character, sizes and positions are in studs from the middle of the torso
+	local body = {
+		{ size = Vector3.new(1.2, 1.2, 1.2), position = Vector3.new(0, 1.6, 0), brightness = 0.86, ishead = true },
+		{ size = Vector3.new(2, 2, 1), position = Vector3.new(0, 0, 0), brightness = 0.62 },
+		{ size = Vector3.new(1, 2, 1), position = Vector3.new(-1.5, 0, 0), brightness = 0.86 },
+		{ size = Vector3.new(1, 2, 1), position = Vector3.new(1.5, 0, 0), brightness = 0.86 },
+		{ size = Vector3.new(1, 2, 1), position = Vector3.new(-0.5, -2, 0), brightness = 0.46 },
+		{ size = Vector3.new(1, 2, 1), position = Vector3.new(0.5, -2, 0), brightness = 0.46 },
+	}
+
+	local head, neck, hips = Vector3.new(0, 1.6, 0), Vector3.new(0, 0.8, 0), Vector3.new(0, -0.9, 0)
+	local bones = { { head, neck }, { neck, hips } }
+	for _, side in { -1, 1 } do
+		local shoulder, hip = Vector3.new(1.5 * side, 0.8, 0), Vector3.new(0.5 * side, -0.9, 0)
+		bones[#bones + 1] = { neck, shoulder }
+		bones[#bones + 1] = { shoulder, Vector3.new(1.5 * side, -0.8, 0) }
+		bones[#bones + 1] = { hips, hip }
+		bones[#bones + 1] = { hip, Vector3.new(0.5 * side, -2.8, 0) }
+	end
+
+	local previewclass = {}
+	previewclass.__index = previewclass
+
+	-- fades a part of the preview in or out, the parts are the ones in previewparts
+	function previewclass:setpart(name, isvisible)
+		self.visible[name] = isvisible
+		self:update()
+	end
+
+	-- hides or shows everything around the character
+	function previewclass:setenabled(isenabled)
+		self.enabled = isenabled
+		self:update()
+	end
+
+	function previewclass:setcolor(name, color)
+		self.colors[name] = color
+		for _, piece in self.pieces do
+			if piece.part == name and piece.iscolored then
+				piece.instance[piece.colorproperty] = color
+			end
+		end
+		self:update()
+	end
+
+	-- "full" or "corners"
+	function previewclass:setboxstyle(style)
+		self.boxstyle = style
+		self:draw()
+	end
+
+	function previewclass:update()
+		for _, piece in self.pieces do
+			local isvisible = self.enabled and self.visible[piece.part] == true
+			if piece.isvisible ~= isvisible then
+				piece.isvisible = isvisible
+				animate(piece.instance, hovertween, { [piece.property] = isvisible and 0 or 1 })
+			end
+		end
+
+		local haschams = self.enabled and self.visible.chams
+		for index, part in self.parts do
+			local brightness = body[index].brightness
+			part.Color = haschams and self.colors.chams or Color3.new(brightness, brightness, brightness)
+		end
+		-- chams are one flat color, so there's no shading
+		self.viewport.Ambient = haschams and Color3.new(1, 1, 1) or Color3.fromRGB(150, 150, 155)
+		self.viewport.LightColor = haschams and black or Color3.fromRGB(150, 150, 150)
+		self:draw()
+	end
+
+	-- where a point on the character is in the preview, in pixels
+	function previewclass:project(point)
+		local size = self.viewport.AbsoluteSize
+		local position = self.camera.CFrame:PointToObjectSpace(self.root * point)
+		local scale = size.Y / 2 / math.tan(math.rad(fieldofview / 2)) / -position.Z
+		return Vector2.new(size.X / 2 + position.X * scale, size.Y / 2 - position.Y * scale)
+	end
+
+	local function setline(line, x, y, width, height)
+		line.isused = true
+		line.back.Position = UDim2.fromOffset(x - 1, y - 1)
+		line.back.Size = UDim2.fromOffset(width + 2, height + 2)
+		line.front.Position = UDim2.fromOffset(x, y)
+		line.front.Size = UDim2.fromOffset(width, height)
+	end
+
+	function previewclass:drawbox(left, top, width, height)
+		for _, line in self.lines do
+			line.isused = false
+		end
+
+		local right, bottom = left + width - 1, top + height - 1
+		if self.boxstyle == "corners" then
+			local long, tall = math.floor(width / 4), math.floor(height / 5)
+			for index, x in { left, right } do
+				local start = index == 1 and left or right - long + 1
+				setline(self.lines[index], start, top, long, 1)
+				setline(self.lines[index + 2], start, bottom, long, 1)
+				setline(self.lines[index + 4], x, top, 1, tall)
+				setline(self.lines[index + 6], x, bottom - tall + 1, 1, tall)
+			end
+		else
+			setline(self.lines[1], left, top, width, 1)
+			setline(self.lines[2], left, bottom, width, 1)
+			setline(self.lines[3], left, top, 1, height)
+			setline(self.lines[4], right, top, 1, height)
+		end
+
+		for _, line in self.lines do
+			line.back.Visible, line.front.Visible = line.isused, line.isused
+		end
+	end
+
+	-- puts everything around the character where it's on the screen now
+	function previewclass:draw()
+		local size = self.viewport.AbsoluteSize
+		if size.X <= 0 or size.Y <= 0 then
+			return
+		end
+
+		local distance = size.Y / studsize / 2 / math.tan(math.rad(fieldofview / 2))
+		self.camera.CFrame = CFrame.new(0, -0.4, distance)
+		self.root = CFrame.Angles(0, self.angle, 0)
+
+		local low, high = Vector2.new(math.huge, math.huge), Vector2.new(-math.huge, -math.huge)
+		for index, part in self.parts do
+			local limb = body[index]
+			part.CFrame = self.root * CFrame.new(limb.position)
+			for corner = 0, 7 do
+				local side =
+					Vector3.new(corner % 2 - 0.5, math.floor(corner / 2) % 2 - 0.5, math.floor(corner / 4) - 0.5)
+				local point = self:project(limb.position + limb.size * side)
+				low, high = low:Min(point), high:Max(point)
+			end
+		end
+
+		local left, top = math.floor(low.X) - 3, math.floor(low.Y) - 3
+		local width, height = math.ceil(high.X) + 3 - left, math.ceil(high.Y) + 3 - top
+		self:drawbox(left, top, width, height)
+
+		self.healthback.Position = UDim2.fromOffset(left - 7, top - 1)
+		self.healthback.Size = UDim2.fromOffset(4, height + 2)
+		local filled = math.round(height * self.health)
+		self.healthbar.Position = UDim2.fromOffset(left - 6, top + height - filled)
+		self.healthbar.Size = UDim2.fromOffset(2, filled)
+
+		local middle = left + math.floor(width / 2)
+		self.labels.name.Position = UDim2.fromOffset(middle, top - 18)
+		local below = top + height + 2
+		for _, name in { "distance", "item" } do
+			self.labels[name].Position = UDim2.fromOffset(middle, below)
+			if self.visible[name] then
+				below = below + 13
+			end
+		end
+
+		for index, bone in bones do
+			local first, second = self:project(bone[1]), self:project(bone[2])
+			local offset, center = second - first, (first + second) / 2
+			local line = self.bonelines[index]
+			line.Position = UDim2.fromOffset(center.X, center.Y)
+			line.Size = UDim2.fromOffset(math.ceil(offset.Magnitude) + 1, 1)
+			line.Rotation = math.deg(math.atan2(offset.Y, offset.X))
+		end
+	end
+
+	-- fills the section with a character that shows what esp looks like, drag it to turn it around
+	-- options are name, distance, item, health from 0 to 1 and color
+	function sectionclass:esppreview(options)
+		options = options or {}
+		local color = options.color or library.theme.accent
+
+		self.isfilled = true
+		self.frame.Size = UDim2.fromScale(1, 1)
+		local area, well = createwell(self.body, "preview")
+		area.Active = true
+		area.Position = UDim2.fromOffset(self.left, self.top)
+		area.Size = UDim2.new(1, -self.left - self.right, 1, -self.top - self.bottom)
+		createpattern(well)
+
+		local viewport = create("ViewportFrame", {
+			Name = "character",
+			BackgroundTransparency = 1,
+			LightDirection = Vector3.new(-0.5, -1, -1),
+			Size = UDim2.fromScale(1, 1),
+			ZIndex = 2,
+			Parent = well,
+		})
+		local canvas = createlayer(well, "well", 0)
+		canvas.Name = "esp"
+		canvas.BackgroundTransparency = 1
+		canvas.ClipsDescendants = true
+		canvas.ZIndex = 3
+
+		local camera = create("Camera", { FieldOfView = fieldofview, Parent = viewport })
+		viewport.CurrentCamera = camera
+
+		local preview = setmetatable({
+			viewport = viewport,
+			camera = camera,
+			allparts = previewparts,
+			angle = math.rad(205), -- turned a little to the side
+			enabled = true,
+			health = options.health or 0.75,
+			boxstyle = "full",
+			visible = {},
+			colors = { chams = color },
+			parts = {},
+			pieces = {},
+			lines = {},
+			bonelines = {},
+			labels = {},
+		}, previewclass)
+
+		for index, limb in body do
+			local part = create("Part", {
+				Anchored = true,
+				Material = Enum.Material.SmoothPlastic,
+				Size = limb.size,
+				Parent = viewport,
+			})
+			if limb.ishead then
+				create("SpecialMesh", { MeshType = Enum.MeshType.Head, Parent = part })
+			end
+			preview.parts[index] = part
+		end
+
+		-- remembers what fades with a part, colored ones change with setcolor
+		local function addpiece(name, instance, property, colorproperty, iscolored)
+			instance[property] = 1
+			preview.pieces[#preview.pieces + 1] = {
+				part = name,
+				instance = instance,
+				property = property,
+				colorproperty = colorproperty,
+				iscolored = iscolored,
+				isvisible = false,
+			}
+		end
+
+		local function addframe(name, framecolor, zindex, iscolored)
+			local frame = create("Frame", {
+				Name = name,
+				BackgroundColor3 = framecolor,
+				BorderSizePixel = 0,
+				ZIndex = zindex,
+				Parent = canvas,
+			})
+			addpiece(name, frame, "BackgroundTransparency", "BackgroundColor3", iscolored)
+			return frame
+		end
+
+		for index = 1, #bones do
+			local line = addframe("skeleton", color, 1, true)
+			line.AnchorPoint = Vector2.new(0.5, 0.5)
+			preview.bonelines[index] = line
+		end
+		for index = 1, 8 do
+			preview.lines[index] = { back = addframe("box", black, 2), front = addframe("box", color, 3, true) }
+		end
+		preview.healthback = addframe("health", black, 2)
+		preview.healthbar = addframe("health", Color3.fromHSV(preview.health * 0.33, 0.75, 0.95), 3)
+
+		for name, text in
+			{
+				name = options.name or "player",
+				distance = options.distance or "25m",
+				item = options.item or "sword",
+			}
+		do
+			local label = create("TextLabel", {
+				Name = name,
+				AnchorPoint = Vector2.new(0.5, 0),
+				BackgroundTransparency = 1,
+				FontFace = library.font,
+				Size = UDim2.fromOffset(150, 14),
+				Text = text,
+				TextColor3 = Color3.new(1, 1, 1),
+				TextSize = valuetextsize,
+				ZIndex = 4,
+				Parent = canvas,
+			})
+			local stroke = create("UIStroke", { Color = black, Parent = label })
+			addpiece(name, label, "TextTransparency", "TextColor3", true)
+			addpiece(name, stroke, "Transparency", "Color")
+			preview.labels[name] = label
+		end
+
+		makepressable(self.window, area, function() end, function(input)
+			local start, angle = nil, preview.angle
+			startdrag(input, function(position)
+				start = start or position.X
+				preview.angle = angle + (position.X - start) / 60
+				preview:draw()
+			end, function() end)
+		end)
+		connect(viewport:GetPropertyChangedSignal("AbsoluteSize"), function()
+			preview:draw()
+		end)
+
+		preview:update()
+		return preview
+	end
+
+	-- fills a tab or subtab with an esp preview on the left and the options that change it on the right
+	-- options are the same as for esppreview, the picked values are in library.options
+	function tabclass:espmenu(options)
+		options = options or {}
+		local color = options.color or library.theme.accent
+		local preview = self:section("preview", "left"):esppreview(options)
+		local section = self:section("esp", "right")
+
+		section:toggle({
+			name = "enabled",
+			default = true,
+			callback = function(value)
+				preview:setenabled(value)
+			end,
+		})
+
+		local function addpart(name, part, isdefault, partcolor)
+			preview:setpart(part, isdefault)
+			local toggle = section:toggle({
+				name = name,
+				default = isdefault,
+				callback = function(value)
+					preview:setpart(part, value)
+				end,
+			})
+			if partcolor then
+				preview:setcolor(part, partcolor)
+				toggle:children():colorpicker({
+					name = "color",
+					default = partcolor,
+					alpha = false,
+					callback = function(value)
+						preview:setcolor(part, value)
+					end,
+				})
+			end
+			return toggle
+		end
+
+		addpart("box", "box", true, color):children():dropdown({
+			name = "style",
+			items = { "full", "corners" },
+			default = "full",
+			callback = function(value)
+				preview:setboxstyle(value or "full")
+			end,
+		})
+		addpart("name", "name", true, Color3.new(1, 1, 1))
+		addpart("health bar", "health", true)
+		addpart("distance", "distance", true)
+		addpart("held item", "item", false)
+		addpart("skeleton", "skeleton", false, Color3.new(1, 1, 1))
+		addpart("chams", "chams", false, color)
+		return preview
+	end
+end
+
 function library:unload()
 	for _, connection in library.connections do
 		connection:Disconnect()

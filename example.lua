@@ -20,7 +20,11 @@ local cosmetics = window:tab("cosmetics")
 local extensions = window:tab("extensions", "bottom")
 local configs = window:tab("configs", "bottom")
 
-for _, tab in { combat, render, environment, character } do
+-- an esp preview with the options that change it
+render:subtab("enemy"):espmenu({ name = "enemy", color = Color3.fromRGB(255, 95, 95) })
+render:subtab("team"):espmenu({ name = "teammate", color = Color3.fromRGB(95, 200, 255) })
+
+for _, tab in { combat, environment, character } do
 	local general = tab:subtab("general")
 	tab:subtab("advanced")
 	tab:subtab("other")
