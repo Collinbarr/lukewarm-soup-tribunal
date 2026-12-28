@@ -711,6 +711,7 @@ local function createtab(owner, name, window, pageparent)
 	}, tabclass)
 
 	tab.label = createlabel(button, name, "textdim")
+	tab.label.FontFace = library.boldfont
 	tab.label.TextXAlignment = Enum.TextXAlignment.Center
 	owner.tabs[#owner.tabs + 1] = tab
 
