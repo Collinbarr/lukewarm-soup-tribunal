@@ -635,17 +635,11 @@ sliderclass.__index = sliderclass
 
 local draggedslider, sliderinput
 
--- moves the fill and the value, which follows the end of the fill
 local function updateslider(slider, info)
 	local fullness = (slider.value - slider.min) / (slider.max - slider.min)
 	slider.valuelabel.Text = slider.value .. slider.suffix
 
 	animate(slider.fill, info, { Size = UDim2.fromScale(fullness, 1) })
-	-- the same anchor and position keep the value inside the bar at both ends
-	animate(slider.valuelabel, info, {
-		AnchorPoint = Vector2.new(fullness, 0),
-		Position = UDim2.fromScale(fullness, 0),
-	})
 end
 
 function sliderclass:set(value)
@@ -787,7 +781,7 @@ function sectionclass:toggle(options)
 	return toggle
 end
 
--- adds a thick bar with its value in it
+-- adds a thick bar with its value in the middle
 -- options are name, min, max, default, step, suffix and callback
 function sectionclass:slider(options)
 	local min, max = options.min or 0, options.max or 100
@@ -829,14 +823,8 @@ function sectionclass:slider(options)
 	valuelabel.Name = "value"
 	valuelabel.FontFace = library.boldfont
 	valuelabel.TextSize = valuetextsize
-	valuelabel.AutomaticSize = Enum.AutomaticSize.X
-	valuelabel.Size = UDim2.fromScale(0, 1)
+	valuelabel.TextXAlignment = Enum.TextXAlignment.Center
 	valuelabel.ZIndex = 2
-	create("UIPadding", {
-		PaddingLeft = UDim.new(0, 4),
-		PaddingRight = UDim.new(0, 4),
-		Parent = valuelabel,
-	})
 
 	local slider = setmetatable({
 		min = min,
