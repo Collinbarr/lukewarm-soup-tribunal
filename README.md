@@ -4,19 +4,48 @@ a small roblox ui library. it lives in `getgenv().library`.
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Collinbarr/lukewarm-soup-tribunal/main/library.lua"))()
+local library = getgenv().library
 
-local window = getgenv().library:window()
-local section = window:tab("combat"):section("main", "left")
+local window = library:window({ title = "my", accenttitle = "script" })
+local combat = window:tab("combat")
+local main = combat:section("main", "left")
 
-section:toggle({ name = "option", default = true, callback = print })
+local enabled = main:toggle({ name = "enabled", default = true })
+local distance = main:rangeslider({ name = "distance", min = 0, max = 500, default = { 20, 300 } })
+local targets = main:dropdown({ name = "targets", items = { "head", "torso", "legs" }, default = { "head" }, multi = true })
+main:button({
+	name = "print",
+	callback = function()
+		print(enabled.value, distance.low, distance.high, table.concat(targets.value, ", "))
+	end,
+})
 ```
 
-- `library:window({ title = "spectral", accenttitle = "scripts", build = "developer", size = Vector2.new(560, 480) })` makes a draggable window
+[example.lua](example.lua) has everything in it.
+
+## how options work
+
+every option is made with a table that has a `name`, and most take a `default` and a `callback`. they all work the same way:
+
+| | |
+| --- | --- |
+| `option.value` | what it's set to right now, color pickers have `.color` and `.alpha`, hotkeys `.active` and range sliders also `.low` and `.high` |
+| `option:set(value)` | changes it and runs the callback |
+| `option:onchange(callback)` | runs another function when it changes, next to the callback |
+| `option:setvisible(false)` | hides it without changing its value |
+| `library:getoption("combat/main/enabled")` | finds an option by its tab, subtab, section and name |
+
+the default doesn't run the callback. give an option `save = false` to leave it out of configs.
+
+## everything there is
+
+- `library:window({ title = "spectral", accenttitle = "scripts", build = "developer", size = Vector2.new(560, 480), minsize, maxsize })` makes a draggable window. the bottom right corner resizes it between `minsize` and `maxsize`, `resizable = false` turns that off and `window:setsize(600, 500)` does it from a script. `horizontal = true` puts the tabs beside the title instead of in a sidebar
 - `window:tab("combat")` adds a tab to the sidebar, `window:tab("configs", "bottom")` pins one to the bottom, `tab:subtab("general")` adds a subtab under it
-- `tab:section("main", "left")` adds a titled box to a tab or subtab, on the left or right
+- `tab:section("main", "left")` adds a titled box to a tab or subtab, on the left or right. each side scrolls by itself when it's too long. narrow pages put the right side under the left and scroll as one
 - `section:toggle({ name, default, callback })` adds an on/off box, `toggle:set(true)` changes it and `toggle.value` reads it
 - `section:slider({ name, min, max, default, step, suffix, callback })` adds a slider, `slider:set(50)` changes it and `slider.value` reads it
-- `section:button({ name, callback })` adds a button, give it 2 or 3 tables to put that many in one row: `section:button({ name = "save" }, { name = "load" })`
+- `section:rangeslider({ name, min, max, default = { 20, 80 }, step, suffix, callback })` adds a slider with two ends. the callback gets `low, high`, `slider:set(20, 80)` changes them and `slider.low` and `slider.high` read them
+- `section:button({ name, callback })` adds a button, give it 2 or 3 tables to put that many in one row: `local save, load = section:button({ name = "save" }, { name = "load" })`. `save:set("text")` changes the text and `save:press()` presses it
 - `section:colorpicker({ name, default, alpha, callback })` adds a color swatch that opens a picker, `picker:set(color, alpha)` changes it, `picker.color` and `picker.alpha` read it. alpha goes from 0, invisible, to 1, solid, and `alpha = false` leaves it out. right click it to copy or paste the color
 - `toggle:colorpicker({ name, default, alpha, callback })` adds a color picker to the right of a toggle, in the same row. a toggle can have more than one
 - `section:dropdown({ name, items, default, callback })` adds a dropdown and `section:list({ name, items, default, rows, callback })` a scrolling list, `fill = true` makes the list and its section as tall as the page. both have `:set(item)`, `:setitems(items)` and `.value`
@@ -25,15 +54,24 @@ section:toggle({ name = "option", default = true, callback = print })
 - `section:hotkey({ name, default, mode, callback })` adds a key that turns something on and off, `default` is a key like `Enum.KeyCode.E`. the callback gets if it's active, and so does `hotkey.active`. press it to pick another key, backspace removes the key and escape keeps the old one. right click it to pick the mode: `"hold"`, `"toggle"` or `"always"`. `hotkey:set(key, mode)` changes both
 - `toggle:hotkey({ default, mode })` adds a key to the right of a toggle that turns the toggle on and off
 - `section:label("text")` adds a line of text, `label:set("text")` changes it
+- `section:image({ name, image, height, fit })` shows a picture. `image` is an asset id, a link to a png or jpg, or a path in the workspace folder, `fit` is `"fit"`, `"crop"` or `"stretch"`. `image:set(source)` shows another one. links are downloaded once and kept in `assets/images`
+- `section:graph({ name, values, points, min, max, height, suffix, decimals })` adds a smooth line graph. `graph:add(60)` adds a value on the right and `graph:set(values)` replaces them all. `points` is how many it shows, 60 by default and 250 at most, and without `min` or `max` it fits itself to the values
+- `section:curve({ name, points, minx, maxx, min, max, height, decimals, callback })` adds a smooth curve with points you can drag. press an empty spot to add a point and right click one to remove it, the first and last only move up and down. `points` is a list like `{ { 0, 0 }, { 0.5, 1 }, { 1, 0 } }` and both axes go from 0 to 1 by default. `curve:get(0.25)` returns how high the curve is there, `curve:set(points)` replaces the points and `curve:getpoints()` returns them. the callback gets the curve
+- `window:setshader("aurora", 0.35)` puts a moving shader behind the tabs, pages and preview, the number is how strong it is. `"aurora"`, `"smoke"`, `"plasma"` and `"ripples"` are built in and `"none"` turns it off
+- `window:setbackground("pattern")` shows the pattern, `"none"` is the default and it takes the name of a shader too
+- `section:shader({ name, shader, height, strength, detail })` shows a shader in a box, `shader:set("smoke")` changes it and `shader:setstrength(0.5)` how strong it is. `detail` is how many pixels wide it's drawn, 56 by default
+- a shader can also be a function: `function(x, y, time) return math.sin(x * 9 + time) end`. it runs for every pixel and returns how much of the accent color shows, from 0 to 1, or a red, green and blue. add it to `library.shaders` to use it by name. they run on the cpu, so keep them short
 - `toggle:settings()` puts three dots on the right of a toggle, they open a popup you add options to like a section: `toggle:settings():toggle({ name = "setting" })`
 - `toggle:children()` returns a section for options that belong to a toggle: `toggle:children():slider({ name = "amount" })`. they're under it, joined by lines, and fold away while it's off. `toggle:children({ always = true })` keeps them visible, and children can have their own children
-- `tab:preview({ title, draw })` shows your avatar in a panel next to the window while that tab or subtab is open. `draw(preview, delta)` can draw on it, `preview.layer` is a frame over the model. drag the model to turn it and the panel's edge to move it
+- `tab:preview({ title, draw })` shows your avatar in a panel next to the window while that tab or subtab is open. `draw(preview, delta)` can draw on it, `preview.layer` is a frame over the model. drag the model to turn it, the panel's edge to move it and its bottom right corner to resize it
 - `label:colorpicker({ name, default, alpha, callback })` adds swatches to a label's row, like on a toggle
 - `toggle:settings({ width })` can hold every option except hotkeys, also more settings, and scrolls when it's too tall
-- `option:setvisible(false)` hides an option without changing its value
 - `library:onunload(callback)` runs a function when the library is unloaded
 - right control shows or hides the ui, change it with `library.togglekey`
 - `library:toggle()` does the same from a script
+- `library:setlocked(true)` locks everything in place, so nothing can be moved or resized by accident
+- on phones and tablets the window is horizontal and its size is a part of the screen instead of `size`, so it fits any display and changes when the phone is turned. the tabs beside the title can be swiped. resizing it there is saved apart from the size on a computer. `minsize` and `maxsize` still count
+- phones and tablets get a small box with a button to hide the ui and one to lock it. `library:mobilebuttons()` shows it on a computer too and returns it, it has the same functions as the overlays below with the parts `hide` and `lock`. `library:window({ mobile = false })` leaves it out, and `library.ismobile` tells if it's a phone or tablet
 - `library:setshine(false)` turns off the moving shine, `library:setshineparts({ "accent bar", "title", "groupboxes", "overlays", "notifications" })` chooses what has it
 - `library:watermark({ title, accenttitle, build })` shows the title, build, fps, ping and time, `library:hotkeylist()` shows the hotkeys that are active. both stay on the screen when the ui is closed and can be dragged while it's open, configs save where they are
 - both overlays have `:setvisible(false)`, `:setopacity(50)` and `:setparts({ "title", "fps" })`. the parts are `title`, `build`, `fps`, `ping` and `time` for the watermark, and `key`, `mode` and `inactive` for the hotkeys, which also shows the ones that are off
@@ -43,10 +81,41 @@ section:toggle({ name = "option", default = true, callback = print })
 - `library:unload()` removes everything
 - `library:settheme({ accent = Color3.fromRGB(255, 120, 40) })` recolors everything right away, `library.themecolors` lists the colors you can change
 
+text in text fields and code boxes can be selected by holding and dragging, pressing twice selects a word and three times the line. on phones holding selects a word.
+
+## extensions
+
+extensions are lua files that add a subtab of their own. every window has an `extensions` tab for them. its `loading/saving` subtab runs, saves, unloads, deletes and styles them, and `edit` there opens the editor, a window of its own that can be dragged and resized.
+
+```lua
+-- title = "my extension"
+-- effect = "wave"
+-- color = "8e94eb"
+-- color2 = "ff7ac8"
+
+local main = extension:section("main", "left")
+main:toggle({ name = "option", callback = function(value) print(value) end })
+extension:section("other", "right"):slider({ name = "amount", min = 0, max = 10 })
+```
+
+- scripts get `extension`, which is their subtab, `library` and `window`. `extension:section(name, side)` works like on any tab and takes every option. other globals a script sets stay in that script
+- the lines on top are how it looks, the controls on the loading/saving subtab change them. `effect` is `none`, `gradient`, `wave`, `rainbow`, `pulse` or `shine` and moves over the subtab's title and the lines of its groupboxes. `color` replaces the accent color inside the extension, `color2` is the second color of the effect. `-- autoload = true` loads it by itself. without a title the subtab says `example`
+- `extension:seteffect("pulse")`, `extension:setcolors(first, second)` and `extension:settitle("text")` do it from the script. an effect can also be a function: `function(x, time, first, second) return first:Lerp(second, x) end`, `x` goes from 0 to 1 over the text. add it to `library.effects` to use it by name
+- unloading removes the subtab with its options and stops the script's loops. use `extension:connect(signal, callback)` instead of `signal:Connect(callback)` so connections stop too, and `extension:onunload(callback)` to undo anything else
+- configs save the options of loaded extensions, and an extension that's loaded after the config gets its values too
+- `library:runextension(name, source)`, `loadextension(name)`, `unloadextension(name)`, `saveextension(name, source)`, `readextension(name)`, `deleteextension(name)` and `getextensions()` do it from a script. `library.extensions` has the loaded ones by name
+- they're in the `extensions` folder of the game, so like configs they only work in games listed in `library.games`. they can do everything a script can, so only load ones you trust
+- `section:code({ name, default, placeholder, height, fill, numbers, callback })` is the editor's box, with line numbers and colors, `numbers = false` hides the numbers. `code:selectall()` selects everything. `code:get()` returns what's in it, `code:set(text)` replaces it and `code:markline(5)` lights up a line. tabs turn into 4 spaces
+- the title of a tab or subtab scrolls when it's too long, and the subtabs scroll sideways when there are too many
+
 ## configs and themes
 
-- the themes `default`, `light` and `chudvision` are built in, `library:loadtheme("light")` switches to one
-- `subtab:configmenu()` fills a tab or subtab with everything for saving and loading configs, `subtab:thememenu()` does the same for themes, with a color picker for every color
+- the themes `default`, `light`, `chudvision`, `gamesense`, `nixware`, `fatality`, `neverlose`, `onetap`, `aimware` and `primordial` are built in, `library:loadtheme("gamesense")` switches to one
+- `library:setbar({ Color3.new(1, 0, 0), Color3.new(0, 0, 1) })` makes the line on top of windows fade between colors, like the gamesense and fatality themes do. it's saved with themes, and `library:setbar()` goes back to the accent color
+- the first window always has an `extensions` and a `configs` tab at the bottom, scripts don't have to add them. `window:tab("configs")` returns it, and `:subtab("ui settings")` on that is the place for a script's own settings. a section called `shine`, `background` or `mobile` there replaces the built in one
+- `subtab:configmenu()` and `subtab:thememenu()` fill another tab with the same menus
+- the share boxes copy a config or theme as text and import one. codes start with `discord.gg/spectralscripts` and an empty line. `library:exportconfig()`, `importconfig(code)`, `exporttheme()` and `importtheme(code)` do it from a script
+- configs have the theme in them too, and the places of the windows
 - `library:saveconfig(name)`, `library:loadconfig(name)`, `library:deleteconfig(name)` and `library:getconfigs()` do it from a script, and so do `savetheme`, `loadtheme`, `deletetheme` and `getthemes`
 - configs save every option by where it is, like `combat/general/main/option one`, so renaming or moving an option forgets its saved value. give an option `save = false` to leave it out
 - `library.games` in library.lua has the folder name of each game by place id, configs only work in games listed there
@@ -61,6 +130,6 @@ SpectralScripts
       extensions
 ```
 
-these folders are in your executor's workspace folder, assets are downloaded the first time the library runs. nothing uses the extensions folder yet.
+these folders are in your executor's workspace folder, assets are downloaded the first time the library runs.
 
 the font is verdana by microsoft, downloaded from the [allsky](https://github.com/AllskyTeam/allsky) repo. if that fails, the library uses roblox's built-in arimo.

@@ -32,6 +32,10 @@ local library = {
 	notifications = {}, -- the ones on the screen, oldest first
 	ismenuopen = guiservice.MenuIsOpen, -- roblox's escape menu, everything hides while it's open
 	unloadcallbacks = {},
+	ismobile = userinputservice.TouchEnabled and not userinputservice.KeyboardEnabled,
+	locked = false, -- nothing can be moved or resized while it's locked, change it with setlocked
+	grips = {}, -- the corners that resize things
+	scrolls = {}, -- the pages that can scroll
 	options = {}, -- every option that's saved in configs, by where it is in the ui
 	theme = {
 		-- the colors of the default preset are added below
@@ -53,7 +57,18 @@ local library = {
 		{ key = "pattern", name = "pattern" },
 	},
 	-- the themes that are always there, they can't be changed or deleted
-	presetnames = { "default", "light", "chudvision" },
+	presetnames = {
+		"default",
+		"light",
+		"chudvision",
+		"gamesense",
+		"nixware",
+		"fatality",
+		"neverlose",
+		"onetap",
+		"aimware",
+		"primordial",
+	},
 	presets = {
 		default = {
 			accent = "9d9dff",
@@ -91,7 +106,100 @@ local library = {
 			textdim = "c6c6c6",
 			pattern = "2e2e2e", -- the same as the background, so there's no pattern
 		},
+		-- the ones below have the colors of real menus, taken from screenshots of them
+		gamesense = {
+			accent = "9ac134",
+			surface = "171517",
+			section = "1d1b1b",
+			well = "0d0d0d",
+			control = "2b2929",
+			border = "343232",
+			outline = "060606",
+			text = "d9d2d5",
+			textdim = "8c888a",
+			pattern = "0d0d0d",
+			bar = { "2bacd1", "d056c4", "c8d348" }, -- the line on top fades between these
+		},
+		nixware = {
+			accent = "578ef9",
+			surface = "1f1e1e",
+			section = "1f1e1e",
+			well = "171717",
+			control = "323131",
+			border = "2e2e2e",
+			outline = "171717",
+			text = "ffffff",
+			textdim = "a29f9f",
+			pattern = "171717",
+		},
+		fatality = {
+			accent = "ff0046",
+			surface = "1b1444",
+			section = "19123f",
+			well = "0e0b2d",
+			control = "140c3e",
+			border = "39325d",
+			outline = "07031a",
+			text = "f5f5ff",
+			textdim = "8481a6",
+			pattern = "0e0b2d",
+			bar = { "402ad8", "cf0257" }, -- the line on top fades between these
+		},
+		neverlose = {
+			accent = "03a8f5",
+			surface = "182330",
+			section = "000b16",
+			well = "08080d",
+			control = "172430",
+			border = "011b2b",
+			outline = "03050d",
+			text = "f2f2f2",
+			textdim = "99b0bd",
+			pattern = "08080d",
+		},
+		onetap = {
+			accent = "d99d56",
+			surface = "2c3037",
+			section = "2c3037",
+			well = "1f2125",
+			control = "1f2125",
+			border = "383c43",
+			outline = "1f2125",
+			text = "d6d9e0",
+			textdim = "9a9da4",
+			pattern = "1f2125",
+		},
+		aimware = {
+			accent = "dc2814",
+			surface = "1e1e1e",
+			section = "151515",
+			well = "232322",
+			control = "2b2b2b",
+			border = "2c2b2a",
+			outline = "111110",
+			text = "ffffff",
+			textdim = "a0a0a0",
+			pattern = "232322",
+		},
+		primordial = {
+			accent = "c19aa4",
+			surface = "292929",
+			section = "222222",
+			well = "1d1d1d",
+			control = "2e2e2e",
+			border = "383838",
+			outline = "171717",
+			text = "d2d2d2",
+			textdim = "909090",
+			pattern = "1d1d1d",
+		},
 	},
+	extensions = {}, -- the loaded ones by name, see runextension
+	scopes = {}, -- which extension each instance belongs to, so they can have their own colors and be removed
+	patterns = {}, -- the pictures behind the tabs and pages, they only show after setpattern(true)
+	patternenabled = false,
+	panels = {}, -- windows beside the main one, like the script editor
+	bars = {}, -- the gradients on the lines on top of windows, see setbar
 	-- what each game's folder is called, by place id
 	games = {
 		[123974602339071] = "just a baseplate",
@@ -103,9 +211,6 @@ local mainfolder = "SpectralScripts"
 local assetfolder = mainfolder .. "/assets"
 local themefolder = mainfolder .. "/themes"
 local gamesfolder = mainfolder .. "/games"
-local fonturl =
-	"https://raw.githubusercontent.com/AllskyTeam/allsky/c8b8ab092956905802d29df683b117d0340a10ec/config_repo/overlay/system_fonts/"
-
 local repourl = "https://raw.githubusercontent.com/Collinbarr/lukewarm-soup-tribunal/main/assets/"
 
 local textsize = 14
@@ -122,7 +227,6 @@ local rowheight = 18
 local boxsize = 11
 local swatchwidth = boxsize + 3 -- color swatches are a little wider than toggles
 local barheight = 16
-local sliderheight = rowheight + barheight + 4 -- the name, the bar and a gap under it
 local valuetextsize = 12
 local buttonheight = 20
 local buttongap = 4 -- space between buttons, and between rows of them
@@ -204,31 +308,36 @@ local function getasset(url, name, signature)
 	return path
 end
 
-local function loadverdana()
-	local function getface(name, weight, file)
-		return {
-			name = name,
-			weight = weight,
-			style = "normal",
-			assetId = getcustomasset(getasset(fonturl, file, "\0\1\0\0")),
-		}
+do
+	local fonturl =
+		"https://raw.githubusercontent.com/AllskyTeam/allsky/c8b8ab092956905802d29df683b117d0340a10ec/config_repo/overlay/system_fonts/"
+
+	local function loadverdana()
+		local function getface(name, weight, file)
+			return {
+				name = name,
+				weight = weight,
+				style = "normal",
+				assetId = getcustomasset(getasset(fonturl, file, "\0\1\0\0")),
+			}
+		end
+
+		-- roblox loads custom fonts through a json file that points at the ttf files
+		-- it's rewritten every run because getcustomasset ids can change between sessions
+		local path = assetfolder .. "/verdana.json"
+		local faces = { getface("Regular", 400, "Verdana.ttf"), getface("Bold", 700, "Verdana_Bold.ttf") }
+		writefile(path, httpservice:JSONEncode({ name = "verdana", faces = faces }))
+		return getcustomasset(path)
 	end
 
-	-- roblox loads custom fonts through a json file that points at the ttf files
-	-- it's rewritten every run because getcustomasset ids can change between sessions
-	local path = assetfolder .. "/verdana.json"
-	local faces = { getface("Regular", 400, "Verdana.ttf"), getface("Bold", 700, "Verdana_Bold.ttf") }
-	writefile(path, httpservice:JSONEncode({ name = "verdana", faces = faces }))
-	return getcustomasset(path)
+	local isfontloaded, fontfamily = pcall(loadverdana)
+	if not isfontloaded then
+		warn("using arimo instead of verdana: " .. tostring(fontfamily))
+		fontfamily = "rbxasset://fonts/families/Arimo.json"
+	end
+	library.font = Font.new(fontfamily, Enum.FontWeight.Regular)
+	library.boldfont = Font.new(fontfamily, Enum.FontWeight.Bold)
 end
-
-local isfontloaded, fontfamily = pcall(loadverdana)
-if not isfontloaded then
-	warn("using arimo instead of verdana: " .. tostring(fontfamily))
-	fontfamily = "rbxasset://fonts/families/Arimo.json"
-end
-library.font = Font.new(fontfamily, Enum.FontWeight.Regular)
-library.boldfont = Font.new(fontfamily, Enum.FontWeight.Bold)
 
 -- the uploaded copy at assetid is used when the file can't be downloaded
 local function getimage(name, assetid)
@@ -266,6 +375,12 @@ local function mixcolors()
 	theme.rowselected = theme.section:Lerp(theme.accent, 0.2)
 	theme.textshine = islight and theme.glow or white -- white text can't be seen on a light window
 	theme.textoutline = isbright(theme.text) and theme.outline or theme.section -- dark text gets a light outline
+
+	for _, extension in library.extensions do
+		local accent = extension.theme.accent
+		extension.theme.glow = accent and accent:Lerp(white, 0.35)
+		extension.theme.rowselected = accent and theme.section:Lerp(accent, 0.2)
+	end
 end
 
 mixcolors()
@@ -293,18 +408,21 @@ local function paint(instance, property, color, info)
 		entry.tween = nil
 	end
 
+	local extension = library.scopes[instance]
+	local value = extension and extension.theme[color] or library.theme[color]
 	entry.color = color
 	if info then
-		entry.tween = tweenservice:Create(instance, info, { [property] = library.theme[color] })
+		entry.tween = tweenservice:Create(instance, info, { [property] = value })
 		entry.tween:Play()
 	else
-		instance[property] = library.theme[color]
+		instance[property] = value
 	end
 end
 
 local colorproperties = {
 	BackgroundColor3 = true,
 	Color = true,
+	Color3 = true,
 	ImageColor3 = true,
 	ScrollBarImageColor3 = true,
 	TextColor3 = true,
@@ -313,6 +431,9 @@ local colorproperties = {
 -- colors can be the name of a theme color
 local function create(class, properties)
 	local instance = Instance.new(class)
+	if properties.Parent then
+		library.scopes[instance] = library.scopes[properties.Parent] -- what's in an extension belongs to it too
+	end
 
 	for property, value in properties do
 		if colorproperties[property] and type(value) == "string" then
@@ -486,8 +607,21 @@ local function getpopupat(window, position)
 	return popup
 end
 
--- an open popup covers whatever is behind it
+-- if a panel like the script editor is over the window there
+local function ispanelover(window, position)
+	for _, panel in library.panels do
+		if panel ~= window and panel.gui.Enabled and isinside(panel.frame, position) then
+			return true
+		end
+	end
+	return false
+end
+
+-- an open popup covers whatever is behind it, and so do panels
 local function iscovered(window, frame, position)
+	if ispanelover(window, position) then
+		return true
+	end
 	local popup = getpopupat(window, position)
 	return popup ~= nil and not frame:IsDescendantOf(popup.clip)
 end
@@ -501,13 +635,17 @@ local function ispopupopen(popup)
 end
 
 local function iscontrolpressed(window, position)
-	if getpopupat(window, position) then
+	if getpopupat(window, position) or ispanelover(window, position) then
 		return true
 	end
 
 	for _, control in window.pressables do
 		if isinside(control, position) and isshown(control, window.frame) then
-			return true
+			-- it could be scrolled out of view
+			local scroll = control:FindFirstAncestorOfClass("ScrollingFrame")
+			if not scroll or isinside(scroll, position) then
+				return true
+			end
 		end
 	end
 
@@ -530,8 +668,23 @@ local function makedraggable(window)
 		draginput = nil
 	end
 
+	-- swiping a page that's too long scrolls it instead
+	local function isswipe(input)
+		if input.UserInputType ~= Enum.UserInputType.Touch then
+			return false
+		end
+		for _, scroll in library.scrolls do
+			local canvas, size = scroll.CanvasSize, scroll.AbsoluteSize
+			local canscroll = canvas.Y.Offset > size.Y or canvas.X.Offset > size.X
+			if canscroll and scroll:IsDescendantOf(frame) and isinside(scroll, input.Position) then
+				return isshown(scroll, frame)
+			end
+		end
+		return false
+	end
+
 	connect(frame.InputBegan, function(input)
-		if draginput or not ispressed(input) then
+		if draginput or library.locked or not ispressed(input) or isswipe(input) then
 			return
 		end
 
@@ -551,7 +704,7 @@ local function makedraggable(window)
 			return
 		end
 
-		if not library.open then
+		if library.locked or not library.open and not window.isalways then
 			stop()
 			return
 		end
@@ -614,7 +767,7 @@ local function createwell(parent, name)
 end
 
 local function createpattern(parent)
-	return create("ImageLabel", {
+	local pattern = create("ImageLabel", {
 		Name = "pattern",
 		BackgroundTransparency = 1,
 		Image = patternimage,
@@ -623,8 +776,11 @@ local function createpattern(parent)
 		ScaleType = Enum.ScaleType.Tile,
 		Size = UDim2.fromScale(1, 1),
 		TileSize = UDim2.fromOffset(patternsize, patternsize),
+		Visible = library.patternenabled,
 		Parent = parent,
 	})
+	library.patterns[#library.patterns + 1] = pattern
+	return pattern
 end
 
 -- a sunken area for tabs, with the box that slides to the selected one
@@ -637,7 +793,26 @@ local function createtabarea(owner, parent)
 	owner.tabholder.Name = "tabs"
 	owner.tabholder.BackgroundTransparency = 1
 
-	owner.indicator = createlayer(owner.tabholder, "outline", 0)
+	-- subtabs and the tabs of a horizontal window scroll sideways when they don't all fit
+	if owner.ishorizontal or owner.owner then
+		owner.tabscroll = create("ScrollingFrame", {
+			Name = "scroll",
+			Active = false,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			BottomImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
+			CanvasSize = UDim2.new(),
+			ScrollBarImageColor3 = "accent",
+			ScrollBarThickness = 2, -- shows that there are more tabs
+			ScrollingDirection = Enum.ScrollingDirection.X,
+			Size = UDim2.fromScale(1, 1),
+			TopImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
+			Parent = owner.tabholder,
+		})
+		library.scrolls[#library.scrolls + 1] = owner.tabscroll
+	end
+
+	owner.indicator = createlayer(owner.tabscroll or owner.tabholder, "outline", 0)
 	addshade(createlayer(createlayer(owner.indicator, "border", 1), "raised", 1), 0.9)
 	return area
 end
@@ -675,7 +850,23 @@ local function fadetext(label, color)
 end
 
 -- plain frames are used for pressing because buttons switch the cursor to a hand
-local function listenpress(window, frame, onhover, onpress)
+-- touching something that can scroll only presses it when the finger lifts without moving, unless it's a drag
+local function listenpress(window, frame, onhover, onpress, isdrag)
+	local function waitfortap(input)
+		local start, connection = input.Position, nil
+		connection = connect(input.Changed, function()
+			local state = input.UserInputState
+			if state ~= Enum.UserInputState.End and state ~= Enum.UserInputState.Cancel then
+				return
+			end
+			connection:Disconnect()
+			table.remove(library.connections, table.find(library.connections, connection))
+			if state == Enum.UserInputState.End and (input.Position - start).Magnitude < 10 then
+				onpress(input)
+			end
+		end)
+	end
+
 	connect(frame.InputBegan, function(input)
 		if iscovered(window, frame, input.Position) then
 			return
@@ -684,7 +875,12 @@ local function listenpress(window, frame, onhover, onpress)
 		if input.UserInputType == Enum.UserInputType.MouseMovement then
 			onhover(true)
 		elseif ispressed(input) then
-			onpress(input)
+			local istouch = input.UserInputType == Enum.UserInputType.Touch
+			if istouch and not isdrag and frame:FindFirstAncestorOfClass("ScrollingFrame") then
+				waitfortap(input)
+			else
+				onpress(input)
+			end
 		end
 	end)
 
@@ -696,9 +892,9 @@ local function listenpress(window, frame, onhover, onpress)
 end
 
 -- makes a frame clickable, pressing it doesn't drag the window
-local function makepressable(window, frame, onhover, onpress)
+local function makepressable(window, frame, onhover, onpress, isdrag)
 	window.pressables[#window.pressables + 1] = frame
-	listenpress(window, frame, onhover, onpress)
+	listenpress(window, frame, onhover, onpress, isdrag)
 end
 
 -- a bell curve, so a shine is strongest in the middle and has no visible ends
@@ -808,7 +1004,7 @@ local function closepopup(window, keep)
 
 		local tween = animate(popup.clip, slidetween, { Size = UDim2.new(popup.clip.Size.X, UDim.new()) })
 		tween.Completed:Once(function(state)
-			if state == Enum.PlaybackState.Completed then
+			if state == Enum.PlaybackState.Completed and popup.clip.Parent then
 				popup.clip.Visible = false
 				popup.clip.Parent = popup.window.storage
 			end
@@ -885,6 +1081,7 @@ local function createemptypopup(window, button, height, update)
 		ZIndex = 20,
 		Parent = window.storage,
 	})
+	library.scopes[clip] = library.scopes[button]
 	createlayer(createlayer(clip, "border", 1), "section", 1)
 
 	local popup = {
@@ -946,6 +1143,11 @@ local function addoption(section, options, option)
 		flag = section.path .. "/" .. options.name .. " " .. count
 	end
 	library.options[flag] = option
+
+	local extension = library.scopes[section.body]
+	if extension then
+		extension.flags[flag] = true
+	end
 end
 
 -- getsaved returns what a config stores for an option, setsaved puts it back
@@ -1074,6 +1276,9 @@ local function stopdrag()
 	local stopped = drag
 	if stopped then
 		drag = nil
+		for _, scroll in library.scrolls do
+			scroll.ScrollingEnabled = true
+		end
 		stopped.stop()
 	end
 end
@@ -1082,6 +1287,9 @@ end
 local function startdrag(input, move, stop)
 	stopdrag()
 	drag = { input = input, move = move, stop = stop }
+	for _, scroll in library.scrolls do
+		scroll.ScrollingEnabled = false -- a finger would scroll the page too
+	end
 end
 
 connect(runservice.RenderStepped, function()
@@ -1134,10 +1342,15 @@ local function updateslider(slider, info)
 	animate(slider.fill, info, { Size = UDim2.fromScale(fullness, 1) })
 end
 
-function sliderclass:set(value)
+-- the closest value the slider can have
+function sliderclass:round(value)
 	local steps = math.round((value - self.min) / self.step)
 	value = math.clamp(self.min + steps * self.step, self.min, self.max)
-	value = tonumber(string.format("%.4f", value)) -- hides rounding errors like 0.30000000000000004
+	return tonumber(string.format("%.4f", value)) -- hides rounding errors like 0.30000000000000004
+end
+
+function sliderclass:set(value)
+	value = self:round(value)
 
 	if value == self.value then
 		return
@@ -1347,8 +1560,8 @@ function choiceclass:set(value)
 
 	self.value = value
 	updaterows(self)
-	if self.onchange then
-		self.onchange()
+	if self.onselect then
+		self.onselect()
 	end
 	if self.callback then
 		-- a copy, so changing it doesn't change what's selected
@@ -1457,6 +1670,11 @@ sectionclass.right = sectionpadding
 -- adds an empty row to the bottom of a section and makes the section taller
 -- branch is how far down a guide line meets it when it's a child, the middle of the first line by default
 local function createrow(section, name, height, branch)
+	local extension = library.scopes[section.body]
+	if extension and extension.isunloaded then
+		error("this extension was unloaded", 3)
+	end
+
 	branch = branch or rowheight / 2
 	local frame = create("Frame", {
 		Name = name,
@@ -1545,80 +1763,150 @@ function sectionclass:toggle(options)
 	return toggle
 end
 
--- adds a thick bar with its value in the middle
--- options are name, min, max, default, step, suffix and callback
-function sectionclass:slider(options)
-	local min, max = options.min or 0, options.max or 100
-	if min >= max then
-		error("slider max must be bigger than min", 2)
+do
+	local sliderheight = rowheight + barheight + 4 -- the name, the bar and a gap under it
+
+	-- the name, the bar and the value in the middle, both kinds of sliders have these
+	local function createslider(section, options, class)
+		local min, max = options.min or 0, options.max or 100
+		if min >= max then
+			error("slider max must be bigger than min", 4)
+		end
+
+		local row = createrow(section, options.name, sliderheight)
+
+		local label = createlabel(row, options.name, "textdim")
+		label.Position = UDim2.fromOffset(0, -1)
+		label.Size = UDim2.new(1, 0, 0, rowheight)
+
+		local bar = create("Frame", {
+			Name = "bar",
+			Active = true,
+			BackgroundColor3 = "outline",
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(0, rowheight),
+			Size = UDim2.new(1, 0, 0, barheight),
+			Parent = row,
+		})
+		local barborder = createlayer(bar, "border", 1)
+		local track = createlayer(barborder, "control", 1)
+		local fill = create("Frame", {
+			Name = "fill",
+			BackgroundColor3 = "accent",
+			BorderSizePixel = 0,
+			Size = UDim2.fromScale(0, 1),
+			Parent = track,
+		})
+		addshade(track)
+		addshade(fill)
+
+		local valuelabel = createlabel(track, "", "text")
+		valuelabel.Name = "value"
+		valuelabel.FontFace = library.boldfont
+		valuelabel.TextSize = valuetextsize
+		valuelabel.TextXAlignment = Enum.TextXAlignment.Center
+		valuelabel.ZIndex = 2
+
+		local slider = setmetatable({
+			min = min,
+			max = max,
+			step = options.step or 1,
+			suffix = options.suffix or "",
+			hovered = false,
+			label = label,
+			barborder = barborder,
+			track = track,
+			fill = fill,
+			valuelabel = valuelabel,
+		}, class)
+
+		makepressable(section.window, bar, function(ishovered)
+			slider.hovered = ishovered
+			updatesliderhover(slider)
+		end, function(input)
+			slider.dragged = true
+			updatesliderhover(slider)
+			if slider.grab then
+				slider:grab(min + (max - min) * getfraction(track, input.Position))
+			end
+
+			startdrag(input, function(position)
+				slider:drag(min + (max - min) * getfraction(track, position))
+			end, function()
+				slider.dragged = false
+				updatesliderhover(slider)
+			end)
+		end, true)
+		return slider
 	end
 
-	local row = createrow(self, options.name, sliderheight)
+	sliderclass.drag = sliderclass.set
 
-	local label = createlabel(row, options.name, "textdim")
-	label.Position = UDim2.fromOffset(0, -1)
-	label.Size = UDim2.new(1, 0, 0, rowheight)
+	-- adds a thick bar with its value in the middle
+	-- options are name, min, max, default, step, suffix and callback
+	function sectionclass:slider(options)
+		local slider = createslider(self, options, sliderclass)
+		slider:set(options.default or slider.min)
+		slider.callback = options.callback -- added last so the default doesn't call it
+		addoption(self, options, slider)
+		return slider
+	end
 
-	local bar = create("Frame", {
-		Name = "bar",
-		Active = true,
-		BackgroundColor3 = "outline",
-		BorderSizePixel = 0,
-		Position = UDim2.fromOffset(0, rowheight),
-		Size = UDim2.new(1, 0, 0, barheight),
-		Parent = row,
-	})
-	local barborder = createlayer(bar, "border", 1)
-	local track = createlayer(barborder, "control", 1)
-	local fill = create("Frame", {
-		Name = "fill",
-		BackgroundColor3 = "accent",
-		BorderSizePixel = 0,
-		Size = UDim2.fromScale(0, 1),
-		Parent = track,
-	})
-	addshade(track)
-	addshade(fill)
+	local rangeclass = { round = sliderclass.round }
+	rangeclass.__index = rangeclass
 
-	local valuelabel = createlabel(track, "", "text")
-	valuelabel.Name = "value"
-	valuelabel.FontFace = library.boldfont
-	valuelabel.TextSize = valuetextsize
-	valuelabel.TextXAlignment = Enum.TextXAlignment.Center
-	valuelabel.ZIndex = 2
+	function rangeclass:getsaved()
+		return self.value
+	end
 
-	local slider = setmetatable({
-		min = min,
-		max = max,
-		step = options.step or 1,
-		suffix = options.suffix or "",
-		hovered = false,
-		label = label,
-		barborder = barborder,
-		track = track,
-		fill = fill,
-		valuelabel = valuelabel,
-	}, sliderclass)
+	function rangeclass:setsaved(saved)
+		self:set(tonumber(saved[1]), tonumber(saved[2]))
+	end
 
-	makepressable(self.window, bar, function(ishovered)
-		slider.hovered = ishovered
-		updatesliderhover(slider)
-	end, function(input)
-		slider.dragged = true
-		updatesliderhover(slider)
+	-- leaving one out keeps it how it is, and the lowest one always comes first
+	function rangeclass:set(low, high)
+		low, high = self:round(low or self.low), self:round(high or self.high)
+		if low > high then
+			low, high = high, low
+		end
+		if low == self.low and high == self.high and self.value then
+			return
+		end
 
-		startdrag(input, function(position)
-			slider:set(min + (max - min) * getfraction(track, position))
-		end, function()
-			slider.dragged = false
-			updatesliderhover(slider)
-		end)
-	end)
+		self.low, self.high = low, high
+		self.value = { low, high }
+		self.valuelabel.Text = low .. self.suffix .. " - " .. high .. self.suffix
 
-	slider:set(options.default or min)
-	slider.callback = options.callback -- added last so the default doesn't call it
-	addoption(self, options, slider)
-	return slider
+		local space = self.max - self.min
+		animate(self.fill, slidertween, {
+			Position = UDim2.fromScale((low - self.min) / space, 0),
+			Size = UDim2.fromScale((high - low) / space, 1),
+		})
+		if self.callback then
+			task.spawn(self.callback, low, high)
+		end
+	end
+
+	-- the closest end is the one that moves, it can be dragged past the other
+	function rangeclass:grab(value)
+		self.anchor = math.abs(value - self.low) < math.abs(value - self.high) and self.high or self.low
+	end
+
+	function rangeclass:drag(value)
+		self:set(self.anchor, value)
+	end
+
+	-- a slider with two ends, options are name, min, max, default, step, suffix and callback
+	-- default is a table like { 20, 80 } and the callback gets both numbers
+	function sectionclass:rangeslider(options)
+		local slider = createslider(self, options, rangeclass)
+		local default = options.default or {}
+		slider.low, slider.high = slider.min, slider.max
+		slider:set(default[1], default[2])
+		slider.callback = options.callback -- added last so the default doesn't call it
+		addoption(self, options, slider)
+		return slider
+	end
 end
 
 -- scrolls text that's too long to its end, then fades back to the start and repeats
@@ -1847,19 +2135,23 @@ local function createmenu(window, row, items, update, canopen)
 	return popup, choice
 end
 
+-- makes the section as tall as the page, with the field that was added last taking up what's left
+function sectionclass:fillpage(frame)
+	local row = frame.Parent
+	self.isfilled = true
+	self.frame.Size = UDim2.fromScale(1, 1)
+	row.Size = UDim2.new(1, -self.left - self.right, 1, -row.Position.Y.Offset - self.bottom)
+	frame.Size = UDim2.new(1, 0, 1, -rowheight - fieldgap)
+end
+
 -- a scrolling box of items, options are name, items, default, rows, multi and callback
 function sectionclass:list(options)
 	local rows = options.rows or listrows
 	local frame, surface = createfield(self, options.name, rows * rowheight + 4)
 	self.window.pressables[#self.window.pressables + 1] = frame
 
-	-- makes the section as tall as the page, with the list taking up what's left
 	if options.fill then
-		local row = frame.Parent
-		self.isfilled = true
-		self.frame.Size = UDim2.fromScale(1, 1)
-		row.Size = UDim2.new(1, -sectionpadding * 2, 1, -row.Position.Y.Offset - self.bottom)
-		frame.Size = UDim2.new(1, 0, 1, -rowheight - fieldgap)
+		self:fillpage(frame)
 	end
 
 	paint(surface, "BackgroundColor3", "rowdark")
@@ -1911,7 +2203,7 @@ function sectionclass:dropdown(options)
 		closepopupsoon(popup)
 	end)
 
-	function dropdown.onchange()
+	function dropdown.onselect()
 		local values = dropdown.value
 		if not dropdown.multi then
 			values = { dropdown.value }
@@ -1934,7 +2226,7 @@ function sectionclass:dropdown(options)
 
 	dropdown:setitems(options.items or {})
 	dropdown:set(options.default)
-	dropdown.onchange()
+	dropdown.onselect()
 	dropdown.callback = options.callback -- added last so the default doesn't call it
 	addoption(self, options, dropdown)
 	return dropdown
@@ -1944,7 +2236,8 @@ local labelclass = {}
 labelclass.__index = labelclass
 
 -- adds a line of text, label:set(text) changes it
-function sectionclass:label(text)
+function sectionclass:label(options)
+	local text = type(options) == "table" and options.name or tostring(options)
 	local row = createrow(self, "label", rowheight)
 	local textarea = create("Frame", { -- gets smaller when there are swatches next to it
 		Name = "text",
@@ -1962,8 +2255,90 @@ function labelclass:set(text)
 	self.settext(text)
 end
 
+-- pressing cover types in the text box, and holding and dragging selects a part of the text
+-- pressing twice selects a word and three times the line, on phones a word is selected by holding it
+-- getindex returns which letter is at a position, onhover is the same as for makepressable
+function sectionclass:makeselectable(cover, box, getindex, onhover)
+	local holdtime, repeattime = 0.4, 0.35
+	local presses, lasttime, lastplace = 0, 0, Vector2.zero
+
+	-- the first letter of the part around a position that doesn't have any of the stops, and the one after it
+	local function getpart(index, stops)
+		local text = box.Text
+		local first, last = index, index
+		while first > 1 and not string.find(string.sub(text, first - 1, first - 1), stops) do
+			first = first - 1
+		end
+		while last <= #text and not string.find(string.sub(text, last, last), stops) do
+			last = last + 1
+		end
+		return first, last
+	end
+
+	local function start(input, count)
+		-- waits until the press is over, because pressing outside a text box ends typing
+		task.defer(function()
+			box:CaptureFocus()
+			local first = getindex(input.Position)
+			local last = first
+			if count == 2 then
+				first, last = getpart(first, "[^%w_\128-\255]")
+			elseif count == 3 then
+				first, last = getpart(first, "\n")
+			end
+
+			local oldfrom, oldto
+			local function select(position)
+				local index = getindex(position)
+				local from, to = first, math.max(last, index)
+				if index < first then
+					from, to = last, index
+				end
+				if from ~= oldfrom or to ~= oldto then
+					oldfrom, oldto = from, to
+					box.CursorPosition = to
+					box.SelectionStart = from ~= to and from or -1
+				end
+			end
+			select(input.Position)
+			if input.UserInputState ~= Enum.UserInputState.End then
+				startdrag(input, select, function() end)
+			end
+		end)
+	end
+
+	makepressable(self.window, cover, onhover, function(input)
+		local place = Vector2.new(input.Position.X, input.Position.Y)
+		local isagain = os.clock() - lasttime < repeattime and (place - lastplace).Magnitude < 6
+		presses = isagain and presses % 3 + 1 or 1
+		lasttime, lastplace = os.clock(), place
+
+		if input.UserInputType ~= Enum.UserInputType.Touch then
+			start(input, presses)
+			return
+		end
+
+		-- a finger can also be scrolling
+		local count = presses
+		task.spawn(function()
+			local began = os.clock()
+			while os.clock() - began < holdtime do
+				task.wait()
+				if (Vector2.new(input.Position.X, input.Position.Y) - place).Magnitude > 10 then
+					return
+				elseif input.UserInputState == Enum.UserInputState.End then
+					start(input, count)
+					return
+				end
+			end
+			start(input, 2)
+		end)
+	end, true)
+end
+
 -- draws a text box's text letter by letter, so typed letters rise in, deleted ones fall out
 -- and the caret glides, returns a function that fades the caret in or out
+-- and one that finds the letter at a position on the screen
 local function createtyping(parent, box, placeholder)
 	local clip = create("Frame", {
 		Name = "typing",
@@ -2110,7 +2485,7 @@ local function createtyping(parent, box, placeholder)
 				TextTransparency = 1,
 			})
 			tween.Completed:Once(function()
-				painted[label] = nil
+				painted[label], library.scopes[label] = nil, nil
 				label:Destroy()
 			end)
 		end
@@ -2157,6 +2532,15 @@ local function createtyping(parent, box, placeholder)
 		if not focused then
 			animate(caret, hovertween, { BackgroundTransparency = 1 })
 		end
+	end, function(position)
+		local x = position.X - line.AbsolutePosition.X
+		for index, letter in letters do
+			local after = letters[index + 1]
+			if x < (letter.x + (after and after.x or width)) / 2 then
+				return letter.first
+			end
+		end
+		return #shown + 1
 	end
 end
 
@@ -2176,7 +2560,7 @@ function sectionclass:textfield(options)
 		TextSize = textsize,
 		TextTransparency = 1,
 	})
-	local focuscaret = createtyping(surface, box, options.placeholder or "")
+	local focuscaret, getindex = createtyping(surface, box, options.placeholder or "")
 
 	-- covers the text box, which would change the cursor
 	local cover = create("Frame", {
@@ -2195,12 +2579,9 @@ function sectionclass:textfield(options)
 		light(ishovered or isfocused)
 	end
 
-	makepressable(self.window, cover, function(hovered)
+	self:makeselectable(cover, box, getindex, function(hovered)
 		ishovered = hovered
 		update()
-	end, function()
-		-- waits until the press is over, because pressing outside a text box ends typing
-		task.defer(box.CaptureFocus, box)
 	end)
 	connect(box.Focused, function()
 		isfocused = true
@@ -2598,7 +2979,7 @@ do
 			startdrag(input, function(position)
 				move(getfraction(area, position))
 			end, ignore)
-		end)
+		end, true)
 
 		return area
 	end
@@ -2783,6 +3164,24 @@ do
 	labelclass.colorpicker = toggleclass.colorpicker
 end
 
+local buttonclass = {}
+buttonclass.__index = buttonclass
+
+-- changes the text on the button
+function buttonclass:set(text)
+	self.name = text
+	self.label.Text = text
+end
+
+function buttonclass:press()
+	paint(self.surface, "BackgroundColor3", "accent")
+	paint(self.surface, "BackgroundColor3", "raised", filltween)
+
+	if self.callback then
+		task.spawn(self.callback)
+	end
+end
+
 local function createbutton(window, row, options, index, count)
 	local frame = create("Frame", {
 		Name = options.name,
@@ -2803,29 +3202,1361 @@ local function createbutton(window, row, options, index, count)
 	label.TextTruncate = Enum.TextTruncate.AtEnd
 	label.Position = UDim2.fromOffset(0, -1)
 
+	local button = setmetatable({
+		name = options.name,
+		frame = frame,
+		surface = surface,
+		label = label,
+		callback = options.callback,
+	}, buttonclass)
 	makepressable(window, frame, function(ishovered)
 		paint(border, "BackgroundColor3", ishovered and "accent" or "border", hovertween)
 		fadetext(label, ishovered and "text" or "textdim")
 	end, function()
-		paint(surface, "BackgroundColor3", "accent")
-		paint(surface, "BackgroundColor3", "raised", filltween)
-
-		if options.callback then
-			task.spawn(options.callback)
-		end
+		button:press()
 	end)
+	return button
 end
 
 -- adds a row of 1 to 3 buttons, give it one table with a name and callback for each button
+-- returns all of them: local save, load = section:button({ name = "save" }, { name = "load" })
 function sectionclass:button(...)
 	local buttons = { ... }
 	if #buttons == 0 or #buttons > maxbuttons then
 		error("a row holds 1 to " .. maxbuttons .. " buttons", 2)
 	end
 
+	for _, options in buttons do
+		if type(options) ~= "table" or type(options.name) ~= "string" then
+			error('section:button needs a table with a name for each button, like { name = "button" }', 2)
+		end
+	end
+
 	local row = createrow(self, "buttons", buttonheight + buttongap, (buttonheight + buttongap) / 2)
 	for index, options in buttons do
-		createbutton(self.window, row, options, index, #buttons)
+		buttons[index] = createbutton(self.window, row, options, index, #buttons)
+		buttons[index].sectionrow, buttons[index].rowsection = self.rows[#self.rows], self
+	end
+	return table.unpack(buttons)
+end
+
+-- a box for writing lua, in a function of its own because luau only allows 200 locals in one
+(function()
+	local codefont = Font.new("rbxasset://fonts/families/RobotoMono.json")
+	local codesize = 13
+	local padding = 5
+	local maxcolored = 20000 -- longer scripts stay in one color, so typing doesn't lag
+	local escapes = { ["<"] = "&lt;", [">"] = "&gt;", ["&"] = "&amp;" }
+	local words =
+		"and break continue do else elseif end false for function if in local nil not or repeat return then true until while"
+	local keywords = {}
+	for word in string.gmatch(words, "%a+") do
+		keywords[word] = true
+	end
+
+	-- where the string that starts at a position ends
+	local function getstringend(source, start)
+		local quote = string.sub(source, start, start)
+		local position = start + 1
+		while true do
+			local found = string.find(source, "[\\\n" .. quote .. "]", position)
+			if not found then
+				return #source
+			end
+			local letter = string.sub(source, found, found)
+			if letter == quote then
+				return found
+			elseif letter == "\n" then
+				return found - 1
+			end
+			position = found + 2 -- skips what's after a backslash
+		end
+	end
+
+	-- the kind of the word, string, number or comment at a position, and where it ends
+	local function getpart(source, position)
+		local _, opened, level = string.find(source, "^%-%-%[(=*)%[", position)
+		local kind = "comment"
+		if not opened then
+			_, opened, level = string.find(source, "^%[(=*)%[", position)
+			kind = "string"
+		end
+		if opened then
+			local _, closed = string.find(source, "]" .. level .. "]", opened + 1, true)
+			return kind, closed or #source
+		end
+
+		local _, last = string.find(source, "^%-%-[^\n]*", position)
+		if last then
+			return "comment", last
+		end
+		if string.find(source, "^[\"'`]", position) then
+			return "string", getstringend(source, position)
+		end
+		_, last = string.find(source, "^[%a_][%w_]*", position)
+		if last then
+			return keywords[string.sub(source, position, last)] and "keyword" or "plain", last
+		end
+		_, last = string.find(source, "^%d[%w_%.]*", position)
+		if last then
+			return "number", last
+		end
+		_, last = string.find(source, "^[^%w_\"'`%-%[]+", position)
+		return "plain", last or position
+	end
+
+	-- the script as rich text
+	local function colorize(source, accent)
+		local theme = library.theme
+		local hexes = {
+			keyword = accent:ToHex(),
+			string = Color3.fromRGB(140, 190, 110):Lerp(theme.text, 0.15):ToHex(),
+			number = Color3.fromRGB(225, 155, 90):Lerp(theme.text, 0.15):ToHex(),
+			comment = theme.textdim:Lerp(theme.well, 0.25):ToHex(),
+		}
+
+		local parts, position = {}, 1
+		while position <= #source do
+			local kind, last = getpart(source, position)
+			local text = string.gsub(string.sub(source, position, last), "[<>&]", escapes)
+			local hex = hexes[kind]
+			parts[#parts + 1] = hex and '<font color="#' .. hex .. '">' .. text .. "</font>" or text
+			position = last + 1
+		end
+		return table.concat(parts)
+	end
+
+	-- every letter has to be as wide as the others, and tabs aren't
+	local function clean(text)
+		text = string.gsub(text, "\r", "")
+		text = string.gsub(text, "\t", "    ")
+		return text
+	end
+
+	local codeclass = {}
+	codeclass.__index = codeclass
+
+	function codeclass:getsaved()
+		return self.value
+	end
+
+	function codeclass:setsaved(saved)
+		self:set(tostring(saved))
+	end
+
+	function codeclass:set(text)
+		self.value = clean(text)
+		self.box.Text = self.value
+		if self.callback then
+			task.spawn(self.callback, self.value)
+		end
+	end
+
+	-- what's in the box right now, value is only new after typing ends
+	function codeclass:get()
+		return clean(self.box.Text)
+	end
+
+	-- selects all of the text, so it can be copied or replaced
+	function codeclass:selectall()
+		self.box:CaptureFocus()
+		self.box.CursorPosition = #self.box.Text + 1
+		self.box.SelectionStart = #self.box.Text > 0 and 1 or -1
+	end
+
+	-- lights up a line, like one with a mistake, or none without a number
+	function codeclass:markline(line)
+		self.line = line
+		self.refresh()
+		if line then
+			local scroll = self.scroll
+			local y = math.max((line - 3) * self.lineheight, 0)
+			scroll.CanvasPosition =
+				Vector2.new(0, math.min(y, math.max(scroll.CanvasSize.Y.Offset - scroll.AbsoluteSize.Y, 0)))
+		end
+	end
+
+	-- a box for writing lua with line numbers and colors
+	-- options are name, default, placeholder, height, fill, numbers and callback, numbers = false hides the line numbers
+	-- the callback runs when typing ends, fill makes it as tall as the page
+	function sectionclass:code(options)
+		local frame, surface, light = createfield(self, options.name, options.height or 160)
+		paint(surface, "BackgroundColor3", "well")
+		self.window.pressables[#self.window.pressables + 1] = frame
+		if options.fill then
+			self:fillpage(frame)
+		end
+
+		local gutter = create("Frame", {
+			Name = "lines",
+			BackgroundColor3 = "rowdark",
+			BorderSizePixel = 0,
+			ClipsDescendants = true,
+			Parent = surface,
+		})
+		local scroll = create("ScrollingFrame", {
+			Name = "scroll",
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			BottomImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
+			CanvasSize = UDim2.new(),
+			ElasticBehavior = Enum.ElasticBehavior.Never,
+			ScrollBarImageColor3 = "accent",
+			ScrollBarThickness = 2,
+			TopImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
+			Parent = surface,
+		})
+		library.scrolls[#library.scrolls + 1] = scroll
+
+		local function createtext(class, parent)
+			local text = create(class, {
+				Name = "code",
+				BackgroundTransparency = 1,
+				FontFace = codefont,
+				Text = "",
+				TextColor3 = "text",
+				TextSize = codesize,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextYAlignment = Enum.TextYAlignment.Top,
+				Parent = parent,
+			})
+			return text
+		end
+
+		-- the text box only takes the input, a label with colors is over it
+		local box = createtext("TextBox", scroll)
+		box.ClearTextOnFocus = false
+		box.MultiLine = true
+		box.Position = UDim2.fromOffset(padding, padding)
+		box.TextTransparency = 1
+		local shown = createtext("TextLabel", scroll)
+		shown.Position = box.Position
+		shown.RichText = true
+		shown.ZIndex = 2
+		local numbers = createtext("TextLabel", gutter)
+		numbers.TextXAlignment = Enum.TextXAlignment.Right
+		paint(numbers, "TextColor3", "textdim")
+		local ruler = createtext("TextLabel", surface)
+		ruler.Text = string.rep("a", 100) .. string.rep("\na", 9)
+		ruler.TextTransparency = 1
+
+		local hint = createtext("TextLabel", scroll)
+		hint.Position = box.Position
+		hint.Size = UDim2.new(1, -padding, 1, -padding)
+		hint.Text = options.placeholder or ""
+		paint(hint, "TextColor3", "textdim")
+
+		local caret = create("Frame", {
+			Name = "caret",
+			BackgroundColor3 = "accent",
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			ZIndex = 3,
+			Parent = scroll,
+		})
+		-- covers the text box, so pressing works the same way as in text fields
+		local cover = create("Frame", {
+			Name = "cover",
+			Active = true,
+			BackgroundTransparency = 1,
+			ZIndex = 5,
+			Parent = scroll,
+		})
+		local mark = create("Frame", {
+			Name = "mark",
+			BackgroundColor3 = Color3.fromRGB(220, 50, 60),
+			BackgroundTransparency = 0.7,
+			BorderSizePixel = 0,
+			Visible = false,
+			ZIndex = 0,
+			Parent = scroll,
+		})
+
+		local code = setmetatable({ box = box, scroll = scroll, value = "", lineheight = codesize }, codeclass)
+		local letterwidth = codesize * 0.6
+		local ishovered, isfocused = false, false
+
+		-- the line and column of a position in the text, both start at 0
+		local function getplace(position)
+			local before = string.sub(box.Text, 1, position - 1)
+			local _, line = string.gsub(before, "\n", "")
+			local last = string.match(before, "[^\n]*$")
+			return line, utf8.len(last) or #last
+		end
+
+		-- a frame behind every selected line, only for the ones that can be seen
+		local highlights = {}
+		local function updateselection()
+			local position, start = box.CursorPosition, box.SelectionStart
+			local count = 0
+			if isfocused and position > 0 and start > 0 and position ~= start then
+				local first, firstcolumn = getplace(math.min(position, start))
+				local last, lastcolumn = getplace(math.max(position, start))
+				local top = math.floor(scroll.CanvasPosition.Y / code.lineheight) - 1
+				local bottom = top + math.ceil(scroll.AbsoluteSize.Y / code.lineheight) + 2
+				local lines = string.split(box.Text, "\n")
+				for line = math.max(first, top), math.min(last, bottom) do
+					local left = line == first and firstcolumn or 0
+					local text = lines[line + 1]
+					local right = line == last and lastcolumn or (utf8.len(text) or #text) + 1 -- shows the line break too
+					count = count + 1
+					local highlight = highlights[count]
+					if not highlight then
+						highlight = create("Frame", {
+							Name = "selection",
+							BackgroundColor3 = "accent",
+							BackgroundTransparency = 0.65,
+							BorderSizePixel = 0,
+							Parent = scroll,
+						})
+						highlights[count] = highlight
+					end
+					highlight.Position =
+						UDim2.fromOffset(math.round(padding + left * letterwidth), padding + line * code.lineheight)
+					highlight.Size = UDim2.fromOffset(math.round((right - left) * letterwidth), code.lineheight)
+				end
+			end
+			for index, highlight in highlights do
+				highlight.Visible = index <= count
+			end
+		end
+
+		local function updatecaret()
+			updateselection()
+			local position = box.CursorPosition
+			if not isfocused or position < 1 then
+				caret.BackgroundTransparency = 1
+				return
+			end
+
+			local line, column = getplace(position)
+			local x = padding + column * letterwidth
+			local y = padding + line * code.lineheight
+			caret.Position = UDim2.fromOffset(math.round(x), y)
+			caret.Size = UDim2.fromOffset(1, code.lineheight)
+			caret.BackgroundTransparency = 0 -- solid while typing, it only blinks after a moment
+			animate(caret, blinktween, { BackgroundTransparency = 1 })
+
+			-- keeps the caret in view
+			local view, corner = scroll.AbsoluteSize, scroll.CanvasPosition
+			local goal = Vector2.new(
+				math.clamp(corner.X, math.max(x + 20 - view.X, 0), math.max(x - padding, 0)),
+				math.clamp(corner.Y, math.max(y + code.lineheight + padding - view.Y, 0), math.max(y - padding, 0))
+			)
+			if goal ~= corner then
+				scroll.CanvasPosition = goal
+			end
+		end
+
+		function code.refresh()
+			local text = box.Text
+			local list, longest = {}, 0
+			for line in string.gmatch(text .. "\n", "([^\n]*)\n") do
+				list[#list + 1] = tostring(#list + 1)
+				longest = math.max(longest, #line)
+			end
+
+			local extension = library.scopes[frame]
+			local accent = extension and extension.theme.accent or library.theme.accent
+			shown.RichText = #text <= maxcolored
+			shown.Text = shown.RichText and colorize(text, accent) or text
+			numbers.Text = table.concat(list, "\n")
+
+			local gutterwidth = math.ceil(math.max(#tostring(#list), 2) * letterwidth) + padding * 2
+			if options.numbers == false then
+				gutterwidth = 0
+			end
+			hint.Visible = text == ""
+			gutter.Size = UDim2.new(0, gutterwidth, 1, 0)
+			scroll.Position = UDim2.fromOffset(gutterwidth, 0)
+			scroll.Size = UDim2.new(1, -gutterwidth, 1, 0)
+
+			local width = math.ceil(longest * letterwidth) + padding * 2 + 20
+			local height = #list * code.lineheight + padding * 2
+			scroll.CanvasSize = UDim2.fromOffset(width, height)
+			-- at least as big as what's visible, so pressing beside the text works too
+			local size = Vector2.new(width, height):Max(scroll.AbsoluteSize)
+			box.Size = UDim2.fromOffset(size.X - padding, size.Y - padding)
+			shown.Size = box.Size
+			cover.Size = UDim2.fromOffset(size.X, size.Y)
+			numbers.Size = UDim2.new(1, -padding, 0, height)
+
+			mark.Visible = code.line ~= nil
+			mark.Position = UDim2.fromOffset(0, padding + ((code.line or 1) - 1) * code.lineheight)
+			mark.Size = UDim2.fromOffset(size.X, code.lineheight)
+			updatecaret()
+		end
+
+		local function measure()
+			local bounds = ruler.TextBounds
+			if bounds.X > 0 then
+				letterwidth, code.lineheight = bounds.X / 100, bounds.Y / 10
+			end
+			code.refresh()
+		end
+
+		local function follow()
+			numbers.Position = UDim2.fromOffset(0, padding - scroll.CanvasPosition.Y)
+			updateselection()
+		end
+
+		connect(ruler:GetPropertyChangedSignal("TextBounds"), measure)
+		connect(scroll:GetPropertyChangedSignal("AbsoluteSize"), function()
+			code.refresh()
+		end)
+		connect(scroll:GetPropertyChangedSignal("CanvasPosition"), follow)
+		connect(box:GetPropertyChangedSignal("CursorPosition"), updatecaret)
+		connect(box:GetPropertyChangedSignal("SelectionStart"), updateselection)
+		connect(box:GetPropertyChangedSignal("Text"), function()
+			local text = box.Text
+			if string.find(text, "[\t\r]") then
+				local position = box.CursorPosition
+				local before = clean(string.sub(text, 1, math.max(position - 1, 0)))
+				box.Text = clean(text)
+				if position > 0 then
+					box.CursorPosition = #before + 1
+				end
+				return -- it runs again for the new text
+			end
+			code.line = nil
+			code.refresh()
+		end)
+		connect(box.Focused, function()
+			isfocused = true
+			light(true)
+			updatecaret()
+		end)
+		connect(box.FocusLost, function()
+			isfocused = false
+			updateselection()
+			light(ishovered)
+			animate(caret, hovertween, { BackgroundTransparency = 1 })
+			if box.Text ~= code.value then
+				code:set(box.Text)
+			end
+		end)
+
+		-- the letter at a position on the screen, past the edges it scrolls a line at a time
+		local laststep = 0
+		local function getindex(position)
+			local corner, view = scroll.AbsolutePosition, scroll.AbsoluteSize
+			local x = math.clamp(position.X, corner.X, corner.X + view.X - 1)
+			local y = math.clamp(position.Y, corner.Y + 1, corner.Y + view.Y - 2)
+			if (x ~= position.X or y ~= position.Y) and os.clock() - laststep > 0.04 then
+				laststep = os.clock()
+				x = x + math.sign(position.X - x) * letterwidth * 3
+				y = y + math.sign(position.Y - y) * code.lineheight
+			end
+
+			local lines = string.split(box.Text, "\n")
+			local place = Vector2.new(x, y) - shown.AbsolutePosition
+			local row = math.clamp(math.floor(place.Y / code.lineheight) + 1, 1, #lines)
+			local index = 1
+			for before = 1, row - 1 do
+				index = index + #lines[before] + 1
+			end
+			local text = lines[row]
+			local column = math.clamp(math.round(place.X / letterwidth), 0, utf8.len(text) or #text)
+			return index + (utf8.len(text) and utf8.offset(text, column + 1) - 1 or column)
+		end
+		self:makeselectable(cover, box, getindex, function(hovered)
+			ishovered = hovered
+			light(ishovered or isfocused)
+		end)
+
+		local function recolor()
+			code.refresh()
+		end
+		themehooks[#themehooks + 1] = recolor
+		local extension = library.scopes[frame]
+		if extension then
+			table.insert(extension.unloadcallbacks, function()
+				table.remove(themehooks, table.find(themehooks, recolor))
+			end)
+		end
+
+		follow()
+		measure()
+		code:set(options.default or "")
+		code.callback = options.callback -- added last so the default doesn't call it
+		addoption(self, options, code)
+		return code
+	end
+end)()
+
+-- pictures, graphs and curves
+do
+	local imagefolder = assetfolder .. "/images"
+	local imagetypes = { [".png"] = "\137PNG", [".jpg"] = "\255\216\255" } -- what each kind of file starts with
+	local scaletypes = { fit = Enum.ScaleType.Fit, crop = Enum.ScaleType.Crop, stretch = Enum.ScaleType.Stretch }
+
+	-- downloads a picture the first time, after that it's loaded from the disk
+	local function download(url)
+		local hash = 5381
+		for index = 1, #url do
+			hash = (hash * 33 + string.byte(url, index)) % 2 ^ 32
+		end
+		local path = string.format("%s/%08x%d", imagefolder, hash, #url)
+
+		for extension in imagetypes do
+			if isfile(path .. extension) then
+				return path .. extension
+			end
+		end
+
+		local data = game:HttpGet(url)
+		for extension, signature in imagetypes do
+			if string.sub(data, 1, #signature) == signature then
+				if not isfolder(imagefolder) then
+					makefolder(imagefolder)
+				end
+				writefile(path .. extension, data)
+				return path .. extension
+			end
+		end
+		error("only png and jpg links work")
+	end
+
+	-- turns an asset id, link or path in the workspace folder into something an image label can show
+	local function getcontent(source)
+		source = tostring(source)
+		if tonumber(source) then
+			return "rbxassetid://" .. source
+		elseif string.find(source, "^https?://") then
+			return getcustomasset(download(source))
+		elseif string.find(source, "^rbx%a*://") then
+			return source
+		elseif not isfile(source) then
+			error("there is no file called " .. source)
+		end
+		return getcustomasset(source)
+	end
+
+	local imageclass = {}
+	imageclass.__index = imageclass
+
+	-- shows another picture, or nothing without a source
+	function imageclass:set(source)
+		if source == "" then
+			source = nil
+		end
+		self.value = source
+		self.picture.Image = ""
+		self.status.Text = source and "loading" or "no image"
+
+		local request = {}
+		self.request = request
+		if not source then
+			return
+		end
+
+		task.spawn(function()
+			local isloaded, content = pcall(getcontent, source)
+			if self.request ~= request then
+				return -- another picture was picked while this one was downloading
+			end
+
+			self.status.Text = isloaded and "" or "could not load image"
+			if isloaded then
+				self.picture.Image = content
+			else
+				warn("could not load image: " .. tostring(content))
+			end
+		end)
+	end
+
+	-- a picture in a box, options are name, image, height and fit
+	-- image is an asset id, a link to a png or jpg, or a path in the workspace folder
+	function sectionclass:image(options)
+		local frame = createfieldframe(self, options.name, options.height or 100)
+		local well = createlayer(createlayer(frame, "border", 1), "well", 1)
+
+		local status = createlabel(well, "", "textdim")
+		status.Name = "status"
+		status.TextXAlignment = Enum.TextXAlignment.Center
+
+		local image = setmetatable({
+			status = status,
+			picture = create("ImageLabel", {
+				Name = "picture",
+				BackgroundTransparency = 1,
+				ScaleType = scaletypes[options.fit or "fit"],
+				Size = UDim2.fromScale(1, 1),
+				ZIndex = 2,
+				Parent = well,
+			}),
+		}, imageclass)
+		image:set(options.image)
+		return image
+	end
+
+	-- how steep a smooth line is at each point, it never goes past the points it connects
+	local function getslopes(points)
+		local count = #points
+		local slopes = table.create(count, 0)
+		local lastwidth, laststeepness
+
+		for index = 1, count - 1 do
+			local point, after = points[index], points[index + 1]
+			local width = after.x - point.x
+			local steepness = (after.y - point.y) / width
+			if index == 1 then
+				slopes[index] = steepness
+			elseif laststeepness * steepness > 0 then
+				local before, behind = 2 * width + lastwidth, width + 2 * lastwidth
+				slopes[index] = (before + behind) / (before / laststeepness + behind / steepness)
+			end
+			if index + 1 == count then
+				slopes[count] = steepness
+			end
+			lastwidth, laststeepness = width, steepness
+		end
+		return slopes
+	end
+
+	-- draws a bezier curve through points that go from 0 to 1 on both axes
+	local function drawline(line, points)
+		local slopes = getslopes(points)
+		local controls = table.create(#points)
+		for index, point in points do
+			local before = index > 1 and (point.x - points[index - 1].x) / 3 or 0
+			local after = index < #points and (points[index + 1].x - point.x) / 3 or 0
+			controls[index] = Path2DControlPoint.new(
+				UDim2.fromScale(point.x, 1 - point.y),
+				UDim2.fromScale(-before, slopes[index] * before),
+				UDim2.fromScale(after, -slopes[index] * after)
+			)
+		end
+		line:SetControlPoints(controls)
+		return slopes
+	end
+
+	local graphclass = {}
+	graphclass.__index = graphclass
+
+	local function formatvalue(graph, value)
+		local text = string.format("%." .. graph.decimals .. "f", value)
+		return tonumber(text) == 0 and string.gsub(text, "-", "") or text -- hides the minus of -0.0
+	end
+
+	local function drawgraph(graph)
+		local values = graph.values
+		local count = #values
+		if count == 0 then
+			graph.line:SetControlPoints({})
+			graph.valuelabel.Text, graph.toplabel.Text, graph.bottomlabel.Text = "", "", ""
+			return
+		end
+
+		local low = graph.min or math.min(table.unpack(values))
+		local high = graph.max or math.max(table.unpack(values))
+		graph.valuelabel.Text = formatvalue(graph, values[count]) .. graph.suffix
+		graph.toplabel.Text = formatvalue(graph, high)
+		graph.bottomlabel.Text = formatvalue(graph, low)
+
+		-- the newest value is at the right edge, a flat line goes through the middle
+		local points = table.create(count)
+		for index, value in values do
+			local x = (graph.points - count + index - 1) / (graph.points - 1)
+			local y = high > low and math.clamp((value - low) / (high - low), 0, 1) or 0.5
+			points[index] = { x = x, y = y }
+		end
+		drawline(graph.line, points)
+	end
+
+	-- adds a value on the right, the oldest one leaves on the left when it's full
+	function graphclass:add(value)
+		local values = self.values
+		values[#values + 1] = value
+		if #values > self.points then
+			table.remove(values, 1)
+		end
+		drawgraph(self)
+	end
+
+	-- replaces every value, only the newest ones are kept when there are too many
+	function graphclass:set(values)
+		self.values = table.move(values, math.max(#values - self.points + 1, 1), #values, 1, {})
+		drawgraph(self)
+	end
+
+	-- a smooth line graph, options are name, values, points, min, max, height, suffix and decimals
+	-- without a min or max it fits itself to the values it shows
+	function sectionclass:graph(options)
+		local values = options.values or {}
+		local frame, label = createfieldframe(self, options.name, options.height or 70)
+		local well = createlayer(createlayer(frame, "border", 1), "well", 1)
+
+		for step = 1, 3 do
+			create("Frame", {
+				Name = "grid",
+				BackgroundColor3 = "border",
+				BackgroundTransparency = 0.4,
+				BorderSizePixel = 0,
+				Position = UDim2.fromScale(0, step / 4),
+				Size = UDim2.new(1, 0, 0, 1),
+				Parent = well,
+			})
+		end
+
+		local plot = createlayer(well, "well", 0, 4)
+		plot.Name = "plot"
+		plot.BackgroundTransparency = 1
+
+		local function addrange(name, alignment)
+			local range = createlabel(well, "", "textdim")
+			range.Name = name
+			range.Position = UDim2.fromOffset(4, 2)
+			range.Size = UDim2.new(1, -8, 1, -4)
+			range.TextSize = valuetextsize
+			range.TextYAlignment = alignment
+			range.ZIndex = 2
+			return range
+		end
+
+		local valuelabel = createlabel(label, "", "text")
+		valuelabel.Name = "value"
+		valuelabel.TextXAlignment = Enum.TextXAlignment.Right
+
+		local graph = setmetatable({
+			points = math.clamp(options.points or math.max(#values, 60), 2, 250), -- roblox draws up to 250
+			min = options.min,
+			max = options.max,
+			suffix = options.suffix or "",
+			decimals = options.decimals or 0,
+			valuelabel = valuelabel,
+			toplabel = addrange("top", Enum.TextYAlignment.Top),
+			bottomlabel = addrange("bottom", Enum.TextYAlignment.Bottom),
+			line = create("Path2D", { Name = "line", Color3 = "accent", Thickness = 1.5, Parent = plot }),
+		}, graphclass)
+		graph:set(values)
+		return graph
+	end
+
+	local curveclass = {}
+	curveclass.__index = curveclass
+
+	local handlesize = 7
+	local handlereach = 10 -- how close a press has to be to grab a point
+	local handlegap = 0.02 -- points can't get closer to each other than this
+	local maxhandles = 20
+
+	-- what a point is worth, points themselves go from 0 to 1 on both axes
+	local function getvalues(curve, point)
+		return curve.minx + point.x * (curve.maxx - curve.minx), curve.min + point.y * (curve.max - curve.min)
+	end
+
+	-- the point that's being dragged or hovered is lit up and has its values next to the name
+	local function updatecurve(curve)
+		local held = curve.dragged or curve.hovered
+		for index, handle in curve.handles do
+			local point = curve.points[index]
+			handle.frame.Visible = point ~= nil
+			if point then
+				handle.frame.Position = UDim2.fromScale(point.x, 1 - point.y)
+				paint(handle.fill, "BackgroundColor3", point == held and "text" or "accent")
+			end
+		end
+
+		local islit = curve.dragged ~= nil or curve.ishovered
+		paint(curve.border, "BackgroundColor3", islit and "accent" or "border", hovertween)
+		fadetext(curve.label, islit and "text" or "textdim")
+		if held then
+			local x, y = getvalues(curve, held)
+			curve.valuelabel.Text = formatvalue(curve, x) .. ", " .. formatvalue(curve, y)
+		else
+			curve.valuelabel.Text = ""
+		end
+	end
+
+	local function changecurve(curve)
+		while #curve.handles < #curve.points do
+			local frame = create("Frame", {
+				Name = "point",
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				BackgroundColor3 = "outline",
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(handlesize, handlesize),
+				ZIndex = 3,
+				Parent = curve.plot,
+			})
+			curve.handles[#curve.handles + 1] = { frame = frame, fill = createlayer(frame, "accent", 1) }
+		end
+
+		curve.slopes = drawline(curve.line, curve.points)
+		updatecurve(curve)
+		if curve.callback then
+			task.spawn(curve.callback, curve)
+		end
+	end
+
+	local function findpoint(curve, position)
+		local corner, size = curve.plot.AbsolutePosition, curve.plot.AbsoluteSize
+		local nearest, reach = nil, handlereach
+		for _, point in curve.points do
+			local x = corner.X + point.x * size.X - position.X
+			local y = corner.Y + (1 - point.y) * size.Y - position.Y
+			local distance = math.sqrt(x * x + y * y)
+			if distance < reach then
+				nearest, reach = point, distance
+			end
+		end
+		return nearest
+	end
+
+	-- adds a point between the others, returns nothing when it doesn't fit
+	local function addpoint(curve, x, y)
+		local points = curve.points
+		if #points >= maxhandles then
+			return nil
+		end
+		for index = 2, #points do
+			if x < points[index].x then
+				if x - points[index - 1].x < handlegap or points[index].x - x < handlegap then
+					return nil
+				end
+				local point = { x = x, y = y }
+				table.insert(points, index, point)
+				return point
+			end
+		end
+		return nil
+	end
+
+	-- the first and last point stay at the sides, the others stay between their neighbors
+	local function movepoint(curve, point, x, y)
+		local points = curve.points
+		local index = table.find(points, point)
+		if not index then
+			return -- the points were replaced while this one was dragged
+		end
+
+		if index == 1 or index == #points then
+			x = point.x
+		else
+			local left, right = points[index - 1].x + handlegap, points[index + 1].x - handlegap
+			x = math.max(math.min(x, right), left)
+		end
+		if x ~= point.x or y ~= point.y then
+			point.x, point.y = x, y
+			changecurve(curve)
+		end
+	end
+
+	-- the height of the curve at x
+	function curveclass:get(x)
+		local points, slopes = self.points, self.slopes
+		x = math.clamp((x - self.minx) / (self.maxx - self.minx), 0, 1)
+
+		local index = 1
+		while index < #points - 1 and x > points[index + 1].x do
+			index = index + 1
+		end
+
+		local from, to = points[index], points[index + 1]
+		local width = to.x - from.x
+		local t = (x - from.x) / width
+		local rest = 1 - t
+		local y = rest * rest * (1 + 2 * t) * from.y
+			+ t * t * (3 - 2 * t) * to.y
+			+ t * rest * width * (rest * slopes[index] - t * slopes[index + 1])
+		return self.min + math.clamp(y, 0, 1) * (self.max - self.min)
+	end
+
+	-- replaces the points, each one is a table with an x and a y: { { 0, 0 }, { 0.5, 1 }, { 1, 0 } }
+	function curveclass:set(list)
+		local points = {}
+		for _, item in list do
+			local x = (item[1] - self.minx) / (self.maxx - self.minx)
+			local y = (item[2] - self.min) / (self.max - self.min)
+			points[#points + 1] = { x = math.clamp(x, 0, 1), y = math.clamp(y, 0, 1) }
+		end
+		if #points < 2 or #points > maxhandles then
+			error("a curve needs 2 to " .. maxhandles .. " points", 2)
+		end
+
+		table.sort(points, function(a, b)
+			return a.x < b.x
+		end)
+		points[1].x, points[#points].x = 0, 1
+		for index = 2, #points do
+			if points[index].x - points[index - 1].x < handlegap / 2 then
+				error("two points of a curve are too close to each other", 2)
+			end
+		end
+
+		self.points = points
+		self.hovered = nil
+		changecurve(self)
+	end
+
+	-- the points in the same form that set takes
+	function curveclass:getpoints()
+		local list = {}
+		for index, point in self.points do
+			list[index] = { getvalues(self, point) }
+		end
+		return list
+	end
+
+	curveclass.getsaved = curveclass.getpoints
+
+	function curveclass:setsaved(saved)
+		pcall(self.set, self, saved) -- a config that was edited by hand can have anything in it
+	end
+
+	-- a smooth curve with points to drag, options are name, points, minx, maxx, min, max, height, decimals and callback
+	-- pressing an empty spot adds a point and right clicking one removes it
+	function sectionclass:curve(options)
+		local frame, label = createfieldframe(self, options.name, options.height or 110)
+		local border = createlayer(frame, "border", 1)
+		local plot = createlayer(createlayer(border, "well", 1), "well", 6)
+		plot.Name = "plot"
+		plot.BackgroundTransparency = 1
+
+		for step = 0, 4 do
+			for _, isrow in { true, false } do
+				create("Frame", {
+					Name = "grid",
+					BackgroundColor3 = "border",
+					BackgroundTransparency = 0.4,
+					BorderSizePixel = 0,
+					Position = isrow and UDim2.fromScale(0, step / 4) or UDim2.fromScale(step / 4, 0),
+					Size = isrow and UDim2.new(1, 0, 0, 1) or UDim2.new(0, 1, 1, 0),
+					Parent = plot,
+				})
+			end
+		end
+
+		local valuelabel = createlabel(label, "", "text")
+		valuelabel.Name = "value"
+		valuelabel.TextXAlignment = Enum.TextXAlignment.Right
+
+		local curve = setmetatable({
+			minx = options.minx or 0,
+			maxx = options.maxx or 1,
+			min = options.min or 0,
+			max = options.max or 1,
+			decimals = options.decimals or 2,
+			ishovered = false,
+			handles = {},
+			label = label,
+			valuelabel = valuelabel,
+			border = border,
+			plot = plot,
+			line = create("Path2D", { Name = "line", Color3 = "accent", Thickness = 2, ZIndex = 2, Parent = plot }),
+		}, curveclass)
+		if curve.minx >= curve.maxx or curve.min >= curve.max then
+			error("a curve's max must be bigger than its min", 2)
+		end
+
+		local function hover(position)
+			local point = findpoint(curve, position)
+			if point ~= curve.hovered then
+				curve.hovered = point
+				updatecurve(curve)
+			end
+		end
+
+		makepressable(self.window, frame, function(ishovered)
+			curve.ishovered = ishovered
+			if not ishovered then
+				curve.hovered = nil
+			end
+			updatecurve(curve)
+		end, function(input)
+			local point = findpoint(curve, input.Position)
+			local grip = Vector2.zero -- keeps a point from jumping to the pointer when it's grabbed at its edge
+			if point then
+				local size = plot.AbsoluteSize
+				grip = plot.AbsolutePosition
+					+ Vector2.new(point.x * size.X, (1 - point.y) * size.Y)
+					- Vector2.new(input.Position.X, input.Position.Y)
+			else
+				local x, y = getfraction(plot, input.Position)
+				point = addpoint(curve, x, 1 - y)
+				if not point then
+					return
+				end
+				changecurve(curve)
+			end
+
+			curve.dragged = point
+			updatecurve(curve)
+			startdrag(input, function(position)
+				local x, y = getfraction(plot, Vector2.new(position.X, position.Y) + grip)
+				movepoint(curve, point, x, 1 - y)
+			end, function()
+				curve.dragged = nil
+				updatecurve(curve)
+			end)
+		end, true)
+
+		connect(frame.InputChanged, function(input)
+			if input.UserInputType == Enum.UserInputType.MouseMovement and not curve.dragged then
+				hover(input.Position)
+			end
+		end)
+		connect(frame.InputBegan, function(input)
+			if input.UserInputType ~= Enum.UserInputType.MouseButton2 or curve.dragged then
+				return
+			end
+			if iscovered(self.window, frame, input.Position) then
+				return
+			end
+
+			local index = table.find(curve.points, findpoint(curve, input.Position))
+			if index and index > 1 and index < #curve.points then
+				table.remove(curve.points, index)
+				curve.hovered = nil
+				changecurve(curve)
+			end
+		end)
+
+		curve:set(options.points or { { curve.minx, curve.min }, { curve.maxx, curve.max } })
+		curve.callback = options.callback -- added last so the default doesn't call it
+		addoption(self, options, curve)
+		return curve
+	end
+end
+
+local windowclass = {}
+windowclass.__index = windowclass
+
+-- shaders, functions that pick the color of every pixel of a small picture that's stretched over a part of the ui
+do
+	local assetservice = cloneref(game:GetService("AssetService"))
+	local running = {}
+	local noise, sin, sqrt, abs, exp = math.noise, math.sin, math.sqrt, math.abs, math.exp
+
+	-- x and y go right and down, y from 0 to 1 and x as far as the picture is wide compared to that
+	-- they return how much of the accent color shows, from 0 to 1, or a red, green and blue from 0 to 1
+	library.shaders = {
+		aurora = function(x, y, time)
+			local light = 0
+			for band = 1, 3 do
+				local middle = 0.25 * band + noise(x * 1.3 + band * 7, time * 0.12, band) * 0.45
+				local distance = (y - middle) * (y > middle and 9 or 4) -- sharp below, long rays above
+				light = light + exp(-distance * distance) * (0.55 + noise(x * 5, time * 0.3, band * 3) * 0.6)
+			end
+			return light * 0.8
+		end,
+		smoke = function(x, y, time)
+			local bendx = noise(x * 1.8, y * 1.8, time * 0.15)
+			local bendy = noise(x * 1.8 + 9, y * 1.8, time * 0.15)
+			local thickness = noise((x + bendx) * 2.2, (y + bendy) * 2.2 + time * 0.08, 4)
+			return (thickness + 0.35) * 1.1
+		end,
+		plasma = function(x, y, time)
+			local wave = sin(x * 5 + time * 0.7) + sin(y * 6 - time * 0.5) + sin((x + y) * 4 + time * 0.4)
+			local dx, dy = x - 0.5 + sin(time * 0.3) * 0.4, y - 0.5
+			wave = wave + sin(sqrt(dx * dx + dy * dy) * 9 - time)
+			return (wave + 4) / 8
+		end,
+		ripples = function(x, y, time)
+			local light = 0
+			for drop = 1, 3 do
+				local dx = x - 0.5 - sin(time * 0.11 + drop * 2.1) * 0.5
+				local dy = y - 0.5 - sin(time * 0.13 + drop * 4.3) * 0.4
+				local distance = sqrt(dx * dx + dy * dy)
+				light = light + sin(distance * 26 - time * 2.2) * exp(-distance * 2.5)
+			end
+			return abs(light) * 0.7
+		end,
+	}
+	library.shadernames = { "aurora", "smoke", "plasma", "ripples" } -- the built in ones
+
+	local function getbyte(value)
+		return math.floor(math.clamp(value, 0, 1) * 255 + 0.5)
+	end
+
+	local function pack(red, green, blue)
+		return bit32.bor(getbyte(red), getbyte(green) * 0x100, getbyte(blue) * 0x10000, 0xff000000)
+	end
+
+	-- the colors between the background and the accent are mixed once instead of for every pixel
+	local function mixpalette(shader)
+		local from = library.theme.well
+		local extension = library.scopes[shader.labels[1]]
+		local to = from:Lerp(extension and extension.theme.accent or library.theme.accent, shader.strength)
+		for step = 0, 255 do
+			local color = from:Lerp(to, step / 255)
+			shader.palette[step] = pack(color.R, color.G, color.B)
+		end
+	end
+
+	-- roblox doesn't draw these pictures in gethui's container unless they're also used in coregui
+	-- so each one gets a label in a gui that's turned off
+	local keeper
+	local function keepdrawn(image)
+		if not keeper then
+			keeper = create("ScreenGui", {
+				Name = httpservice:GenerateGUID(false),
+				Enabled = false,
+				ResetOnSpawn = false,
+				Parent = coregui,
+			})
+			library.guis[#library.guis + 1] = keeper
+		end
+		return create("ImageLabel", { ImageContent = Content.fromObject(image), Parent = keeper })
+	end
+
+	local function stop(shader)
+		local index = table.find(running, shader)
+		if index then
+			table.remove(running, index)
+		end
+		if shader.image then
+			for _, label in shader.labels do
+				label.ImageContent = Content.none
+			end
+			shader.kept:Destroy()
+			shader.image:Destroy()
+			shader.image = nil
+		end
+	end
+
+	local function start(shader)
+		local size = shader.labels[1].AbsoluteSize
+		if size.X < 1 or size.Y < 1 then
+			return -- it isn't placed yet
+		end
+
+		shader.width = math.clamp(shader.detail, 8, 256)
+		shader.height = math.clamp(math.round(shader.width * size.Y / size.X), 8, 256)
+		shader.size = Vector2.new(shader.width, shader.height)
+		shader.image = assetservice:CreateEditableImage({ Size = shader.size })
+		shader.kept = keepdrawn(shader.image)
+		shader.pixels = buffer.create(shader.width * shader.height * 4)
+		shader.row = 0
+		shader.isready = false
+	end
+
+	-- draws rows until the time is up, a finished picture is shown and the next one starts
+	local function drawrows(shader, deadline)
+		local pixels, palette, draw = shader.pixels, shader.palette, shader.draw
+		local width, height, strength = shader.width, shader.height, shader.strength
+		local well = library.theme.well
+		if shader.row == 0 then
+			shader.time = os.clock() - shader.began
+		end
+
+		local time = shader.time
+		repeat
+			local row = shader.row
+			local y = (row + 0.5) / height
+			for column = 0, width - 1 do
+				local red, green, blue = draw((column + 0.5) / height, y, time)
+				local color
+				if green then
+					color = pack(
+						well.R + (red - well.R) * strength,
+						well.G + (green - well.G) * strength,
+						well.B + (blue - well.B) * strength
+					)
+				else
+					color = palette[red <= 0 and 0 or red >= 1 and 255 or math.floor(red * 255)]
+				end
+				buffer.writeu32(pixels, (row * width + column) * 4, color)
+			end
+			shader.row = row + 1
+		until shader.row == height or os.clock() >= deadline
+
+		if shader.row == height then
+			shader.row = 0
+			shader.image:WritePixelsBuffer(Vector2.zero, shader.size, pixels)
+			if not shader.isready then
+				shader.isready = true
+				for _, label in shader.labels do
+					label.ImageContent = Content.fromObject(shader.image)
+				end
+			end
+		end
+	end
+
+	local function step(shader, deadline)
+		if not shader.image then
+			start(shader)
+		end
+		if shader.image then
+			drawrows(shader, deadline)
+		end
+	end
+
+	-- together they use up to 15% of each frame, and nothing while they can't be seen
+	connect(runservice.RenderStepped, function(delta)
+		if #running == 0 or not library.open or library.ismenuopen then
+			return
+		end
+
+		local budget = math.min(delta, 1 / 60) * 0.15 / #running
+		for index = #running, 1, -1 do
+			local shader = running[index]
+			if isshown(shader.labels[1], shader.window.gui) then
+				local isdrawn, reason = pcall(step, shader, os.clock() + budget)
+				if not isdrawn then
+					warn("a shader stopped: " .. tostring(reason))
+					stop(shader)
+					if shader.onfail then
+						shader.onfail()
+					end
+				end
+			end
+		end
+	end)
+
+	themehooks[#themehooks + 1] = function()
+		for _, shader in running do
+			mixpalette(shader)
+		end
+	end
+
+	library.unloadcallbacks[1] = function()
+		while #running > 0 do
+			stop(running[#running])
+		end
+	end
+
+	local shaderclass = {}
+	shaderclass.__index = shaderclass
+
+	-- shows a shader by its name in library.shaders or a function, "none" or nothing turns it off
+	function shaderclass:set(draw)
+		if type(draw) == "string" and draw ~= "none" then
+			draw = library.shaders[draw] or error("there is no shader called " .. draw, 2)
+		end
+		stop(self)
+		self.draw = draw ~= "none" and draw or nil
+		if self.draw then
+			self.began = os.clock() - 20 -- the first moments of some look empty
+			mixpalette(self)
+			running[#running + 1] = self
+		end
+	end
+
+	-- how strong the colors are, from 0 to 1
+	function shaderclass:setstrength(strength)
+		self.strength = math.clamp(strength, 0, 1)
+		mixpalette(self)
+	end
+
+	-- shows the shader in another frame too
+	function shaderclass:addlabel(parent)
+		local label = create("ImageLabel", {
+			Name = "shader",
+			BackgroundTransparency = 1,
+			ScaleType = Enum.ScaleType.Crop,
+			Size = UDim2.fromScale(1, 1),
+			ZIndex = 0, -- under everything else in there
+			Parent = parent,
+		})
+		if self.image and self.isready then
+			label.ImageContent = Content.fromObject(self.image)
+		end
+		self.labels[#self.labels + 1] = label
+	end
+
+	local function createshader(window, parents, options)
+		local shader = setmetatable({
+			window = window,
+			labels = {},
+			palette = {},
+			detail = options.detail or 56, -- how many pixels wide the picture is
+			strength = options.strength or 1,
+		}, shaderclass)
+		for _, parent in parents do
+			shader:addlabel(parent)
+		end
+		return shader
+	end
+
+	-- a box with a shader in it, options are name, shader, height, strength and detail
+	function sectionclass:shader(options)
+		local frame = createfieldframe(self, options.name, options.height or 80)
+		local well = createlayer(createlayer(frame, "border", 1), "well", 1)
+		local shader = createshader(self.window, { well }, options)
+		shader:set(options.shader or "aurora")
+
+		local extension = library.scopes[frame]
+		if extension then
+			table.insert(extension.unloadcallbacks, function()
+				shader:set("none")
+			end)
+		end
+		return shader
+	end
+
+	-- the pattern hides while there's a shader
+	local function updatepatterns(window)
+		local isvisible = library.patternenabled and window.shader.draw == nil
+		for _, well in window.shader.wells do
+			well.pattern.Visible = isvisible
+		end
+		window.coverpattern.Visible = isvisible
+	end
+
+	-- puts the window's shader behind a tab bar or preview, also when it's made after the shader was picked
+	function windowclass:addshaderwell(well)
+		local shader = self.shader
+		if shader then
+			shader.wells[#shader.wells + 1] = well
+			shader:addlabel(well)
+			updatepatterns(self)
+		end
+	end
+
+	-- shows or hides the pattern behind the tabs, pages and preview, it's off by default
+	function library:setpattern(isenabled)
+		library.patternenabled = isenabled == true
+		for _, pattern in library.patterns do
+			pattern.Visible = library.patternenabled
+		end
+		for _, window in library.windows do
+			if window.shader then
+				updatepatterns(window)
+			end
+		end
+	end
+
+	-- what's behind the tabs, pages and preview: "none", "pattern" or the name of a shader
+	function windowclass:setbackground(style)
+		library:setpattern(style == "pattern")
+		if self.shader or library.shaders[style] then
+			self:setshader(library.shaders[style] and style or "none")
+		end
+	end
+
+	-- puts a shader behind the tabs, pages and preview, "none" turns it off
+	function windowclass:setshader(draw, strength)
+		local shader = self.shader
+		if not shader then
+			local page = self.pageholder.Parent
+			shader = createshader(self, { page, self.cover }, { strength = 0.35 })
+			shader.wells = { page }
+			shader.coverlabel = shader.labels[2]
+			shader.coverlabel.ImageTransparency = 1 -- only shows while a page fades in
+			shader.onfail = function()
+				shader.draw = nil
+				updatepatterns(self)
+			end
+			self.shader = shader
+
+			self:addshaderwell(self.tabholder.Parent)
+			if self.previewpanel then
+				self:addshaderwell(self.previewpanel.well)
+			end
+			for _, tab in self.tabs do
+				if tab.subtabarea then
+					self:addshaderwell(tab.tabholder.Parent)
+				end
+			end
+		end
+
+		if strength then
+			shader:setstrength(strength)
+		end
+		shader:set(draw)
+		updatepatterns(self)
 	end
 end
 
@@ -2848,13 +4579,44 @@ do
 		layoutsection(section, slidetween)
 	end
 
-	for _, kind in { "toggle", "slider", "dropdown", "list", "textfield", "hotkey", "colorpicker", "label" } do
-		local add = sectionclass[kind]
-		sectionclass[kind] = function(section, options)
-			local option = add(section, options)
-			option.sectionrow, option.rowsection = section.rows[#section.rows], section
-			option.setvisible = setvisible
-			return option
+	buttonclass.setvisible = setvisible -- hides the other buttons in the row too
+
+	-- calls another function when the value changes, the callback from the options stays
+	local function onchange(option, callback)
+		local first = option.callback
+		if not first then
+			option.callback = callback
+			return
+		end
+		option.callback = function(...)
+			task.spawn(first, ...)
+			callback(...)
+		end
+	end
+	pickerclass.onchange = onchange
+
+	local kinds =
+		{ "toggle", "slider", "rangeslider", "dropdown", "list", "textfield", "hotkey", "colorpicker", "curve", "code" }
+	local plainkinds = { "label", "image", "graph", "shader" } -- these don't have a callback
+
+	for _, list in { kinds, plainkinds } do
+		for _, kind in list do
+			local add = sectionclass[kind]
+			sectionclass[kind] = function(section, options)
+				local istext = kind == "label" and type(options) == "string"
+				if not istext and (type(options) ~= "table" or type(options.name) ~= "string") then
+					error("section:" .. kind .. ' needs a table with a name, like { name = "' .. kind .. '" }', 2)
+				end
+
+				local option = add(section, options)
+				option.name = option.name or options.name
+				option.sectionrow, option.rowsection = section.rows[#section.rows], section
+				option.setvisible = setvisible
+				if list == kinds then
+					option.onchange = onchange
+				end
+				return option
+			end
 		end
 	end
 end
@@ -2888,6 +4650,8 @@ local function createsection(window, parent, name, path)
 	title.FontFace = library.boldfont
 	paint(title, "BackgroundColor3", "section")
 	title.BackgroundTransparency = 0
+	title.Visible = name ~= "" -- without a name it's a plain box
+	bar.Visible = title.Visible
 	title.Position = UDim2.fromOffset(6, 1)
 	title.Size = UDim2.fromOffset(0, accentheight)
 	title.ZIndex = 3
@@ -2904,7 +4668,7 @@ local function createsection(window, parent, name, path)
 		frame = frame,
 		body = body,
 		path = path,
-		top = sectiontop,
+		top = name ~= "" and sectiontop or sectionpadding,
 		bottom = sectionpadding,
 		height = 0,
 		rows = {},
@@ -3053,7 +4817,11 @@ local function updatetab(tab)
 		tab.subtabarea.Visible = isselected
 	end
 
-	fadetext(tab.label, isselected and "accent" or tab.hovered and "text" or "textdim")
+	if tab.style and tab.style.draw then
+		fadetext(tab.label, "shine") -- its effect colors it, see drawstyle
+	else
+		fadetext(tab.label, isselected and "accent" or tab.hovered and "text" or "textdim")
+	end
 end
 
 -- moves the box behind the selected tab, sliding it there unless it should snap
@@ -3072,14 +4840,51 @@ local function moveindicator(owner, shouldsnap)
 	else
 		owner.indicatortween = animate(owner.indicator, slidetween, goal)
 	end
+
+	-- scrolls to the selected tab, with a bit of the ones beside it
+	local scroll = owner.tabscroll
+	if scroll then
+		local view, peek = scroll.AbsoluteSize.X, 24
+		local left, right = button.Position.X.Offset, button.Position.X.Offset + button.Size.X.Offset
+		local x = math.min(math.max(scroll.CanvasPosition.X, right + peek - view), left - peek)
+		x = math.clamp(x, 0, math.max(scroll.CanvasSize.X.Offset - view, 0))
+		animate(scroll, shouldsnap and snaptween or slidetween, { CanvasPosition = Vector2.new(x, 0) })
+	end
+end
+
+-- the tabs of a horizontal window are as wide as their names and share the space that's left
+local function layoutstrip(window)
+	local sorted, total = {}, -tabgap
+	for _, isbottom in { false, true } do
+		for _, tab in window.tabs do
+			if tab.isbottom == isbottom then
+				sorted[#sorted + 1] = tab
+				total = total + math.ceil(tab.label.TextBounds.X) + 20 + tabgap
+			end
+		end
+	end
+
+	local extra = math.max(math.floor((window.tabscroll.AbsoluteSize.X - total) / #sorted), 0)
+	local x = 0
+	for _, tab in sorted do
+		local width = math.ceil(tab.label.TextBounds.X) + 20 + extra
+		tab.button.Position = UDim2.fromOffset(x, 0)
+		tab.button.Size = UDim2.new(0, width, 1, 0)
+		x = x + width + tabgap
+	end
+	window.tabscroll.CanvasSize = UDim2.fromOffset(x - tabgap, 0)
 end
 
 -- main tabs stack down from the top of the sidebar or up from the bottom
--- subtabs share the width of their area evenly
+-- subtabs share the width of their area evenly, until they'd get too narrow
 local function layouttabs(owner)
+	local mintabwidth = 96
 	local count = #owner.tabs
 	local width = owner.tabholder.AbsoluteSize.X - (count - 1) * tabgap
-	local step = tabheight + tabgap
+	-- tabs in the sidebar get flatter when they don't all fit
+	local space = owner.tabholder.AbsoluteSize.Y - (count - 1) * tabgap
+	local height = space > 0 and math.clamp(math.floor(space / count), 14, tabheight) or tabheight
+	local step = height + tabgap
 	local topcount, bottomcount, bottomindex = 0, 0, 0
 
 	for _, tab in owner.tabs do
@@ -3087,9 +4892,17 @@ local function layouttabs(owner)
 			bottomcount = bottomcount + 1
 		end
 	end
+	if owner.ishorizontal then
+		layoutstrip(owner)
+	elseif owner.tabscroll then
+		width = math.max(width, count * mintabwidth)
+		owner.tabscroll.CanvasSize = UDim2.fromOffset(width + (count - 1) * tabgap, 0)
+	end
 
 	for index, tab in owner.tabs do
-		if owner == tab.window then
+		if owner.ishorizontal then
+			break
+		elseif owner == tab.window then
 			if tab.isbottom then
 				tab.button.Position = UDim2.new(0, 0, 1, tabgap - (bottomcount - bottomindex) * step)
 				bottomindex = bottomindex + 1
@@ -3097,7 +4910,7 @@ local function layouttabs(owner)
 				tab.button.Position = UDim2.fromOffset(0, topcount * step)
 				topcount = topcount + 1
 			end
-			tab.button.Size = UDim2.new(1, 0, 0, tabheight)
+			tab.button.Size = UDim2.new(1, 0, 0, height)
 		else
 			local left = math.floor(width * (index - 1) / count)
 			local right = math.floor(width * index / count)
@@ -3107,6 +4920,13 @@ local function layouttabs(owner)
 	end
 
 	moveindicator(owner, true)
+
+	if not owner.isfollowing then
+		owner.isfollowing = true
+		connect(owner.tabholder:GetPropertyChangedSignal("AbsoluteSize"), function()
+			layouttabs(owner)
+		end)
+	end
 end
 
 -- the page area fills the window, or leaves room above it when the selected tab has subtabs
@@ -3129,20 +4949,63 @@ local function revealpage(tab)
 	animate(window.cover, pagetween, { BackgroundTransparency = 1 })
 	window.coverpattern.ImageTransparency = patterntransparency
 	animate(window.coverpattern, pagetween, { ImageTransparency = 1 })
+	if window.shader then
+		window.shader.coverlabel.ImageTransparency = 0
+		animate(window.shader.coverlabel, pagetween, { ImageTransparency = 1 })
+	end
 
 	tab.page.Position = UDim2.fromOffset(0, slidedistance)
 	animate(tab.page, pagetween, { Position = UDim2.fromOffset(0, 0) })
 end
 
--- owner is the window for main tabs and the parent tab for subtabs
-local function createtab(owner, name, window, pageparent, isbottom)
+-- a tab's name is in the middle, and scrolls when it's too long
+local function createtablabel(button, name)
+	local clip = create("Frame", {
+		Name = "clip",
+		BackgroundTransparency = 1,
+		ClipsDescendants = true,
+		Position = UDim2.fromOffset(5, 0),
+		Size = UDim2.new(1, -10, 1, 0),
+		Parent = button,
+	})
+	local label = createlabel(clip, name, "textdim")
+	label.FontFace = library.boldfont
+	local stroke = label.UIStroke
+	local width, space
+
+	local setscrolling = createmarquee(label, function()
+		return width - space
+	end, function(isvisible, info)
+		animate(label, info, { TextTransparency = isvisible and 0 or 1 })
+		animate(stroke, info, { Transparency = isvisible and 0.2 or 1 })
+	end)
+
+	local function layout()
+		local newwidth, newspace = math.ceil(label.TextBounds.X), clip.AbsoluteSize.X
+		if newwidth == width and newspace == space then
+			return
+		end
+		width, space = newwidth, newspace
+		setscrolling(false)
+		label.Position = UDim2.fromOffset(math.max(math.floor((space - width) / 2), 0), 0)
+		label.Size = UDim2.new(0, width, 1, 0)
+		setscrolling(space > 0 and width > space)
+	end
+	connect(label:GetPropertyChangedSignal("TextBounds"), layout)
+	connect(clip:GetPropertyChangedSignal("AbsoluteSize"), layout)
+	layout()
+	return label
+end
+
+-- owner is the window for main tabs and the parent tab for subtabs, only extensions have a theme
+local function createtab(owner, name, window, pageparent, isbottom, theme)
 	local button = create("Frame", {
 		Name = name,
 		Active = true,
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		ZIndex = 3,
-		Parent = owner.tabholder,
+		Parent = owner.tabscroll or owner.tabholder,
 	})
 
 	local tab = setmetatable({
@@ -3161,11 +5024,19 @@ local function createtab(owner, name, window, pageparent, isbottom)
 			Parent = window.storage,
 		}),
 		pageparent = pageparent,
+		theme = theme,
 	}, tabclass)
+	if theme then
+		library.scopes[button], library.scopes[tab.page] = tab, tab
+	end
 
-	tab.label = createlabel(button, name, "textdim")
-	tab.label.FontFace = library.boldfont
-	tab.label.TextXAlignment = Enum.TextXAlignment.Center
+	if owner.ishorizontal then
+		tab.label = createlabel(button, name, "textdim")
+		tab.label.FontFace = library.boldfont
+		tab.label.TextXAlignment = Enum.TextXAlignment.Center
+	else
+		tab.label = createtablabel(button, name)
+	end
 	owner.tabs[#owner.tabs + 1] = tab
 
 	makepressable(window, button, function(ishovered)
@@ -3181,6 +5052,11 @@ local function createtab(owner, name, window, pageparent, isbottom)
 		updatetab(tab)
 	end
 
+	if owner.ishorizontal then
+		connect(tab.label:GetPropertyChangedSignal("TextBounds"), function()
+			layouttabs(owner)
+		end)
+	end
 	layouttabs(owner)
 	return tab
 end
@@ -3202,8 +5078,15 @@ function tabclass:select()
 	updatetab(self)
 end
 
--- adds a subtab to this tab
+-- adds a subtab to this tab, the built in tabs return the one they already have with that name
 function tabclass:subtab(name)
+	if self.isbuiltin then
+		for _, tab in self.tabs do
+			if tab.name == name and not tab.style then
+				return tab
+			end
+		end
+	end
 	if self.owner ~= self.window then
 		error("a subtab can't have its own subtabs", 2)
 	end
@@ -3212,58 +5095,173 @@ function tabclass:subtab(name)
 		self.subtabarea = createtabarea(self, self.window.content)
 		self.subtabarea.Size = UDim2.new(1, 0, 0, subtabareaheight)
 		self.subtabarea.Visible = self.window.selected == self
+		self.window:addshaderwell(self.tabholder.Parent)
 		layoutpagearea(self.window, true)
 	end
 
 	return createtab(self, name, self.window, self.page)
 end
 
--- adds a titled box to a tab or subtab, side is "left" or "right"
-function tabclass:section(name, side)
-	side = side or "left"
+do
+	local columntop = 6 -- space for the title of the first section
+	local sectiongap = contentpadding + 6
+	local stackwidth = 300 -- the right column goes under the left one on pages narrower than this
 
-	if not self.columns then
-		self.columns = {}
-		for index, columnside in { "left", "right" } do
+	-- each column scrolls by itself when it's taller than the page
+	-- on narrow pages they're under each other, and the whole page scrolls instead
+	local function layoutcolumns(tab)
+		local size, columns = tab.scroll.AbsoluteSize, tab.columns
+		local isstacked = tab.iswide or size.X < stackwidth -- wide pages only use the left one
+		local top, pageheight = columntop, size.Y - contentpadding - columntop
+
+		for _, side in { "left", "right" } do
+			local column, scroll = columns[side], tab.columnscrolls[side]
+			local height = column.list.AbsoluteContentSize.Y
+			column.Parent = isstacked and tab.scroll or scroll
+			column.Position = UDim2.fromOffset(0, isstacked and top or columntop)
+			column.Size = UDim2.new(1, -contentpadding, 0, pageheight)
+			scroll.Visible = not isstacked
+			scroll.CanvasSize = UDim2.fromOffset(0, isstacked and 0 or columntop + height + contentpadding)
+			top = top + (height > 0 and height + sectiongap or 0)
+		end
+		tab.scroll.CanvasSize = UDim2.fromOffset(0, isstacked and top - sectiongap + contentpadding or 0)
+	end
+
+	local function createscroll(tab, name, parent, layout)
+		local scroll = create("ScrollingFrame", {
+			Name = name,
+			Active = false, -- the window can be dragged from here
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			BottomImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
+			CanvasSize = UDim2.new(),
+			ScrollBarImageColor3 = "accent",
+			ScrollBarThickness = 2,
+			ScrollingDirection = Enum.ScrollingDirection.Y,
+			TopImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
+			Parent = parent,
+		})
+		library.scrolls[#library.scrolls + 1] = scroll
+		connect(scroll:GetPropertyChangedSignal("AbsoluteSize"), layout)
+		connect(scroll:GetPropertyChangedSignal("CanvasPosition"), function()
+			closepopup(tab.window) -- what it belongs to is moving away
+		end)
+		return scroll
+	end
+
+	local function createcolumns(tab)
+		local isready = false
+		local function layout()
+			if isready then
+				layoutcolumns(tab)
+			end
+		end
+
+		-- reaches to the edge of the sunken area, so the scroll bar is beside the sections
+		tab.scroll = createscroll(tab, "scroll", tab.page, layout)
+		tab.scroll.Size = UDim2.new(1, contentpadding, 1, contentpadding)
+
+		tab.columns, tab.columnscrolls = {}, {}
+		for index, side in { "left", "right" } do
+			local scroll = createscroll(tab, side .. "scroll", tab.scroll, layout)
+			scroll.Position = UDim2.fromScale((index - 1) / 2, 0)
+			scroll.Size = UDim2.fromScale(0.5, 1)
+
 			local column = create("Frame", {
-				Name = columnside,
+				Name = side,
 				BackgroundTransparency = 1,
-				Position = UDim2.new((index - 1) / 2, (index - 1) * contentpadding / 2, 0, 6),
-				Size = UDim2.new(0.5, -contentpadding / 2, 1, -6),
-				Parent = self.page,
+				Parent = scroll,
 			})
-			create("UIListLayout", {
-				Padding = UDim.new(0, contentpadding + 6),
+			local list = create("UIListLayout", {
+				Name = "list",
+				Padding = UDim.new(0, sectiongap),
 				SortOrder = Enum.SortOrder.LayoutOrder,
 				Parent = column,
 			})
-			self.columns[columnside] = column
+			tab.columns[side], tab.columnscrolls[side] = column, scroll
+			connect(list:GetPropertyChangedSignal("AbsoluteContentSize"), layout)
 		end
+		isready = true
+		layout()
 	end
 
-	if not self.columns[side] then
-		error('section side must be "left" or "right"', 2)
-	end
+	-- adds a titled box to a tab or subtab, side is "left" or "right"
+	function tabclass:section(name, side)
+		side = side or "left"
+		if side ~= "left" and side ~= "right" then
+			error('section side must be "left" or "right"', 2)
+		end
+		if self.isunloaded then
+			error("this extension was unloaded", 2)
+		end
+		if not self.columns then
+			createcolumns(self)
+		end
 
-	local path = self.name .. "/" .. name
-	if self.owner ~= self.window then
-		path = self.owner.name .. "/" .. path
+		self.sectionnames = self.sectionnames or {}
+		self.sectionnames[name] = true
+		local default = self.defaults and self.defaults[name]
+		if default then -- the script's own one replaces it
+			self.defaults[name] = nil
+			default.frame:Destroy()
+			for flag in table.clone(library.options) do
+				if string.sub(flag, 1, #default.path + 1) == default.path .. "/" then
+					library.options[flag] = nil
+				end
+			end
+		end
+		local path = self.name .. "/" .. name
+		if self.owner ~= self.window then
+			path = self.owner.name .. "/" .. path
+		end
+		local section = createsection(self.window, self.columns[side], name, path)
+		if self.style then
+			self.style:addline(section.frame.accent)
+		end
+		return section
 	end
-	return createsection(self.window, self.columns[side], name, path)
 end
 
-local windowclass = {}
-windowclass.__index = windowclass
-
--- fades and slides the window in or out
--- it only sits in the canvas group while fading, because text in one can look softer
+-- the extensions and configs tabs are always there, asking for one of those returns it
 function windowclass:tab(name, side)
+	local builtin = self.builtin[name]
+	if builtin then
+		return builtin
+	end
+
 	side = side or "top"
 	if side ~= "top" and side ~= "bottom" then
 		error('tab side must be "top" or "bottom"', 2)
 	end
 
-	return createtab(self, name, self, self.pageholder, side == "bottom")
+	local tab = createtab(self, name, self, self.pageholder, side == "bottom")
+	if not self.hasowntab then -- the built in ones were there first, but this one should be open
+		self.hasowntab = true
+		tab:select()
+		moveindicator(self, true)
+		layoutpagearea(self, true)
+	end
+	return tab
+end
+
+-- shows the colors from library.barcolors on a bar, without them the accent color under it is there
+local function updatebar(gradient)
+	local colors, points = library.barcolors, {}
+	gradient.Parent.Visible = colors ~= nil
+	if colors then
+		for index, color in colors do
+			points[index] = ColorSequenceKeypoint.new((index - 1) / (#colors - 1), color)
+		end
+		gradient.Color = ColorSequence.new(points)
+	end
+end
+
+-- makes the line on top of everything fade between 2 or more colors, or use the accent color without them
+function library:setbar(colors)
+	library.barcolors = colors and #colors > 1 and colors or nil
+	for gradient in library.bars do
+		updatebar(gradient)
+	end
 end
 
 -- the frame of a window, overlay or notification, with an accent bar on top and a shadow around it
@@ -3301,6 +5299,22 @@ local function createpanelframe(gui, position, size)
 		Size = UDim2.new(1, 0, 0, accentheight),
 		Parent = surface,
 	})
+
+	local gradient = create("UIGradient", {
+		Parent = create("Frame", {
+			Name = "gradient",
+			BackgroundColor3 = Color3.new(1, 1, 1),
+			BorderSizePixel = 0,
+			Size = UDim2.fromScale(1, 1),
+			ZIndex = 0, -- under the shine
+			Parent = bar,
+		}),
+	})
+	library.bars[gradient] = true
+	gradient.Destroying:Once(function()
+		library.bars[gradient] = nil
+	end)
+	updatebar(gradient)
 	return frame, surface, bar
 end
 
@@ -3331,10 +5345,17 @@ local function updatevisibility()
 	for _, window in library.windows do
 		window.gui.Enabled = library.open and not library.ismenuopen
 	end
+	for _, panel in library.panels do
+		panel.gui.Enabled = panel.isopen and library.open and not library.ismenuopen
+	end
 
 	for _, overlay in library.overlays do
 		overlay.gui.Enabled = overlay.enabled and not overlay.isempty and not library.ismenuopen
-		overlay.frame.Active = library.open -- clicks go through to the game while the ui is closed
+		-- clicks go through to the game while the ui is closed
+		overlay.frame.Active = library.open or overlay.isalways == true
+	end
+	if library.mobile then
+		library.mobile.refresh()
 	end
 
 	if library.notificationgui then
@@ -3599,6 +5620,9 @@ do
 		local position = Vector2.new((viewport.X - 200) / 2, 10)
 		local allparts = { "title", "build", "fps", "ping", "time" }
 		local overlay = createoverlay("watermark", position, 200, watermarkheight, allparts)
+		if viewport.X < 700 then
+			overlay.parts = { "title", "fps" } -- all of it doesn't fit on a phone
+		end
 		local parts, partsbyname = {}, {}
 
 		function overlay.update()
@@ -3715,6 +5739,74 @@ do
 		overlay.update()
 		overlay:step(0)
 		updatevisibility()
+		return overlay
+	end
+
+	-- a small box with buttons to hide the ui and to lock it in place, for phones and tablets
+	-- windows add it by themselves there, calling this shows it on a computer too
+	function library:mobilebuttons()
+		if library.mobile then
+			return library.mobile
+		end
+
+		local gripwidth, buttonwidth, height = 16, 74, 42
+		local viewport = workspace.CurrentCamera.ViewportSize
+		local width = gripwidth + (buttonwidth + buttongap) * 2 + 8
+		local position = Vector2.new(viewport.X - width - 10, 10)
+		local overlay = createoverlay("mobile buttons", position, width, height, { "hide", "lock" })
+		overlay.isalways = true -- also there and draggable while the ui is closed
+		overlay.gui.DisplayOrder = windoworder + 1 -- the window can't cover it
+
+		-- dots on the left to drag it by
+		for row = -1, 1 do
+			for column = 0, 1 do
+				create("Frame", {
+					Name = "dot",
+					BackgroundColor3 = "textdim",
+					BorderSizePixel = 0,
+					Position = UDim2.new(0, 5 + column * 5, 0.5, row * 6 - 1),
+					Size = UDim2.fromOffset(2, 2),
+					Parent = overlay.content,
+				})
+			end
+		end
+
+		local buttons = {
+			hide = createbutton(overlay, overlay.content, {
+				name = "hide ui",
+				callback = function()
+					library:toggle()
+				end,
+			}, 1, 2),
+			lock = createbutton(overlay, overlay.content, {
+				name = "lock ui",
+				callback = function()
+					library:setlocked(not library.locked)
+				end,
+			}, 2, 2),
+		}
+
+		function overlay.refresh()
+			buttons.hide:set(library.open and "hide ui" or "show ui")
+			buttons.lock:set(library.locked and "unlock ui" or "lock ui")
+		end
+		function overlay.draw() end
+		function overlay.update()
+			local x = gripwidth
+			for _, name in overlay.allparts do
+				local frame = buttons[name].frame
+				frame.Visible = table.find(overlay.parts, name) ~= nil
+				frame.Position = UDim2.new(0, x, 0, 5)
+				frame.Size = UDim2.new(0, buttonwidth, 1, -10)
+				x = x + (frame.Visible and buttonwidth + buttongap or 0)
+			end
+			overlay.isempty = #overlay.parts == 0
+			overlay:setgoal(overlay.width, x + 6)
+			updatevisibility()
+		end
+
+		library.mobile = overlay
+		overlay.update()
 		return overlay
 	end
 
@@ -3993,10 +6085,181 @@ do
 	end
 end
 
+local makeresizable
+do
+	local screenmargin = 8 -- space that's left around a window that fills a small screen
+	local mobiletop = 56 -- the mobile buttons are above this
+
+	-- adds a corner to drag to something with a frame, a gui and a setsize
+	function makeresizable(target)
+		local touchsize = library.ismobile and 26 or 14 -- fingers need more room
+		local grip = create("Frame", {
+			Name = "grip",
+			Active = true,
+			AnchorPoint = Vector2.new(1, 1),
+			BackgroundTransparency = 1,
+			Position = UDim2.fromScale(1, 1),
+			Size = UDim2.fromOffset(touchsize, touchsize),
+			Visible = not library.locked,
+			ZIndex = 15,
+			Parent = target.frame,
+		})
+		library.grips[#library.grips + 1] = grip
+
+		local dots = {}
+		for index, spot in { Vector2.new(0, 0), Vector2.new(1, 0), Vector2.new(0, 1) } do
+			dots[index] = create("Frame", {
+				Name = "dot",
+				BackgroundColor3 = "textdim",
+				BorderSizePixel = 0,
+				Position = UDim2.new(1, -5 - spot.X * 3, 1, -5 - spot.Y * 3),
+				Size = UDim2.fromOffset(2, 2),
+				Parent = grip,
+			})
+		end
+
+		local ishovered, isdragged = false, false
+		local function update()
+			for _, dot in dots do
+				paint(dot, "BackgroundColor3", (ishovered or isdragged) and "accent" or "textdim", hovertween)
+			end
+		end
+
+		makepressable(target, grip, function(hovered)
+			ishovered = hovered
+			update()
+		end, function(input)
+			closepopup(target.window or target)
+			isdragged = true
+			update()
+
+			local from, start = target.frame.AbsoluteSize, nil
+			local limit = target.gui.AbsolutePosition + target.gui.AbsoluteSize - target.frame.AbsolutePosition
+			startdrag(input, function(position)
+				start = start or position
+				local width, height = from.X + position.X - start.X, from.Y + position.Y - start.Y
+				target:setsize(math.min(width, limit.X), math.min(height, limit.Y))
+			end, function()
+				isdragged = false
+				update()
+			end)
+		end, true)
+	end
+
+	-- how big the window should be. on phones and tablets it's a part of the screen instead of a size in pixels,
+	-- each orientation has its own part after it's resized
+	function windowclass:getgoal(screen)
+		if not library.ismobile then
+			return self.size
+		end
+
+		local islandscape = screen.X >= screen.Y
+		local share = self.shares[islandscape and "landscape" or "portrait"]
+		local goal
+		if share then
+			goal = screen * share
+		elseif islandscape then -- wide, with room for a preview beside it
+			goal = Vector2.new(screen.X * 0.66, math.min(screen.Y * 0.82, screen.X * 0.46))
+		else -- all of the width, with room for a preview under it
+			goal = Vector2.new(screen.X, math.min(screen.Y * 0.45, screen.X))
+		end
+		return Vector2.new(
+			math.round(math.clamp(goal.X, self.minsize.X, self.maxsize.X)),
+			math.round(math.clamp(goal.Y, self.minsize.Y, self.maxsize.Y))
+		)
+	end
+
+	-- makes the window as big as it should be, or as big as the screen allows
+	function windowclass:fit()
+		local screen = self.gui.AbsoluteSize
+		if screen.X < 1 then
+			return
+		end
+
+		local frame, old = self.frame, self.frame.Size
+		local goal = self:getgoal(screen)
+		local width = math.min(goal.X, screen.X - screenmargin * 2)
+		local height = math.min(goal.Y, screen.Y - screenmargin * 2)
+
+		-- turning the phone puts it back in its place
+		local islandscape = screen.X >= screen.Y
+		if library.ismobile and self.islandscape ~= islandscape then
+			self.islandscape = islandscape
+			local top = math.min(mobiletop, screen.Y - height - screenmargin)
+			if islandscape then
+				top = math.max(top, math.floor((screen.Y - height) / 2))
+			end
+			frame.Position = UDim2.fromOffset(screenmargin, top)
+		end
+		frame.Size = UDim2.fromOffset(width, height)
+		frame.Position = UDim2.fromOffset(
+			math.clamp(frame.Position.X.Offset, 0, math.max(screen.X - width, 0)),
+			math.clamp(frame.Position.Y.Offset, 0, math.max(screen.Y - height, 0))
+		)
+		-- the pages that are hidden stay as big as the open one
+		self.storage.Size = self.storage.Size + frame.Size - old
+	end
+
+	-- resizes the window, it stays between its minsize and maxsize
+	function windowclass:setsize(width, height)
+		local size = Vector2.new(
+			math.round(math.clamp(width, self.minsize.X, self.maxsize.X)),
+			math.round(math.clamp(height, self.minsize.Y, self.maxsize.Y))
+		)
+		local screen = self.gui.AbsoluteSize
+		if not library.ismobile then
+			self.size = size
+		elseif screen.X > 0 then
+			self.shares[screen.X >= screen.Y and "landscape" or "portrait"] = size / screen
+		end
+		self:fit()
+	end
+
+	-- the size on a computer and the ones on a phone are saved separately, so a config works on both
+	function windowclass:getsaved()
+		local saved = { width = self.size.X, height = self.size.Y }
+		for name, share in self.shares do
+			saved[name] = { share.X, share.Y }
+		end
+		return saved
+	end
+
+	function windowclass:setsaved(saved)
+		local width, height = tonumber(saved.width) or self.size.X, tonumber(saved.height) or self.size.Y
+		self.size = Vector2.new(width, height):Max(self.minsize):Min(self.maxsize)
+		for _, name in { "landscape", "portrait" } do
+			local share = saved[name]
+			if type(share) == "table" and tonumber(share[1]) and tonumber(share[2]) then
+				self.shares[name] = Vector2.new(tonumber(share[1]), tonumber(share[2]))
+			end
+		end
+		self:fit()
+	end
+
+	-- locks everything in place, or lets it be moved and resized again
+	function library:setlocked(islocked)
+		library.locked = islocked == true
+		for _, grip in library.grips do
+			grip.Visible = not library.locked
+		end
+		updatevisibility()
+	end
+end
+
+-- options are title, accenttitle, build, size, minsize, maxsize, resizable, horizontal and mobile
+-- a horizontal window has its tabs beside the title instead of in a sidebar, phones and tablets use that
 function library:window(options)
 	options = options or {}
 
-	local size = options.size or Vector2.new(560, 480)
+	local ishorizontal = options.horizontal
+	if ishorizontal == nil then
+		ishorizontal = library.ismobile
+	end
+	local header = ishorizontal and 40 or headerheight
+
+	local minsize = options.minsize or Vector2.new(360, 260)
+	local maxsize = options.maxsize or Vector2.new(1000, 800)
+	local size = (options.size or Vector2.new(560, 480)):Max(minsize):Min(maxsize)
 	local viewport = workspace.CurrentCamera.ViewportSize
 
 	local position = Vector2.new(
@@ -4023,7 +6286,7 @@ function library:window(options)
 	title.FontFace = library.boldfont
 	title.Position = UDim2.fromOffset(edge, accentheight)
 	title.RichText = true
-	title.Size = UDim2.fromOffset(0, headerheight)
+	title.Size = UDim2.fromOffset(0, header)
 	createtextshine(title, firsthalf .. secondhalf)
 
 	local build = createlabel(surface, "", "textdim")
@@ -4032,15 +6295,16 @@ function library:window(options)
 	build.RichText = true
 	build.Size = UDim2.new(1, -edge * 2, 0, headerheight)
 	build.TextXAlignment = Enum.TextXAlignment.Right
+	build.Visible = not ishorizontal -- the tabs are there
 
 	setaccenttext(title, firsthalf, secondhalf)
 	setaccenttext(build, "build ~ ", options.build or "developer")
 
-	local panel = createlayer(surface, "border", edge, accentheight + headerheight, edge, edge)
+	local panel = createlayer(surface, "border", edge, accentheight + header, edge, edge)
 	local background = createlayer(createlayer(panel, "outline", 1), "surface", 1)
 
-	local contentborder = createlayer(background, "border", sidebarwidth + 1, 0, 0, 0)
-	local contentarea = createlayer(contentborder, "surface", 1, 0, 0, 0)
+	local contentborder = createlayer(background, "border", ishorizontal and 0 or sidebarwidth + 1, 0, 0, 0)
+	local contentarea = createlayer(contentborder, "surface", ishorizontal and 0 or 1, 0, 0, 0)
 	local content = create("Frame", {
 		Name = "content",
 		BackgroundTransparency = 1,
@@ -4079,9 +6343,15 @@ function library:window(options)
 	local window = setmetatable({
 		gui = gui,
 		frame = frame,
+		size = size, -- how big it should be, it's smaller while it doesn't fit on the screen
+		minsize = minsize,
+		maxsize = maxsize,
+		shares = {}, -- how much of a phone's screen it fills, see getgoal
+		ishorizontal = ishorizontal,
 		storage = storage,
 		title = title,
 		tabs = {},
+		builtin = {},
 		pressables = {},
 		content = content,
 		pagearea = pagearea,
@@ -4092,11 +6362,34 @@ function library:window(options)
 	}, windowclass)
 	library.windows[#library.windows + 1] = window
 
-	local tabarea = createtabarea(window, background)
-	tabarea.Position = UDim2.fromOffset(contentpadding, contentpadding)
-	tabarea.Size = UDim2.new(0, sidebarwidth - contentpadding * 2, 1, -contentpadding * 2)
+	local tabarea = createtabarea(window, ishorizontal and surface or background)
+	if ishorizontal then
+		local function layout()
+			local left = edge + math.ceil(title.TextBounds.X) + edge
+			tabarea.Position = UDim2.fromOffset(left, accentheight + 2)
+			tabarea.Size = UDim2.new(1, -left - edge, 0, header - 4)
+		end
+		connect(title:GetPropertyChangedSignal("TextBounds"), layout)
+		layout()
+	else
+		tabarea.Position = UDim2.fromOffset(contentpadding, contentpadding)
+		tabarea.Size = UDim2.new(0, sidebarwidth - contentpadding * 2, 1, -contentpadding * 2)
+	end
 
 	makedraggable(window)
+	if options.resizable ~= false then
+		makeresizable(window)
+		local count = #library.windows
+		library.options[count == 1 and "overlays/window" or "overlays/window " .. count] = window
+	end
+
+	window:fit()
+	connect(gui:GetPropertyChangedSignal("AbsoluteSize"), function()
+		window:fit()
+	end)
+	if library.ismobile and options.mobile ~= false then
+		library:mobilebuttons()
+	end
 
 	-- pressing anywhere else closes the open popup, its button handles its own presses
 	connect(userinputservice.InputBegan, function(input)
@@ -4129,6 +6422,9 @@ function library:window(options)
 		end)
 	end
 
+	if not library.extensiontab then
+		window:addbuiltin()
+	end
 	return window
 end
 
@@ -4204,7 +6500,7 @@ do
 
 	-- the functions below return false and a reason when something goes wrong
 	-- a name becomes a file name, so it can only have characters that are safe in one
-	local function getpath(folder, name)
+	local function getpath(folder, name, ending)
 		name = string.lower(string.match(name or "", "^%s*(.-)%s*$"))
 		if name == "" then
 			return nil, "type a name first"
@@ -4212,7 +6508,7 @@ do
 		if #name > 40 or string.find(name, "[^%w _%-]") then
 			return nil, "use only letters, numbers, spaces, - and _"
 		end
-		return folder .. "/" .. name .. ".json", name
+		return folder .. "/" .. name .. (ending or ".json"), name
 	end
 
 	local function savefile(folder, name, data)
@@ -4245,8 +6541,8 @@ do
 		return data, "loaded " .. reason
 	end
 
-	local function deletefile(folder, name)
-		local path, reason = getpath(folder, name)
+	local function deletefile(folder, name, ending)
+		local path, reason = getpath(folder, name, ending)
 		if not path then
 			return false, reason
 		end
@@ -4258,10 +6554,10 @@ do
 		return isdeleted, isdeleted and "deleted " .. reason or "could not delete " .. reason
 	end
 
-	local function getnames(folder)
+	local function getnames(folder, ending)
 		local names = {}
 		for _, path in listfiles(folder) do
-			names[#names + 1] = string.match(path, "([^/\\]+)%.json$")
+			names[#names + 1] = string.match(path, "([^/\\]+)%." .. (ending or "json") .. "$")
 		end
 		table.sort(names)
 		return names
@@ -4274,17 +6570,147 @@ do
 
 	local noconfigs = "this game has no config folder"
 
-	-- saves every option's value to the folder of the game you're in
+	-- the theme as text, the way it's saved
+	local function getthemevalues()
+		local values = {}
+		for key, color in getthemecolors() do
+			values[key] = color:ToHex()
+		end
+		if library.barcolors then
+			values.bar = {}
+			for index, color in library.barcolors do
+				values.bar[index] = color:ToHex()
+			end
+		end
+		return values
+	end
+
+	local function applytheme(values)
+		local colors = {}
+		for _, color in library.themecolors do
+			local isread, value = pcall(Color3.fromHex, values[color.key])
+			colors[color.key] = isread and value or nil
+		end
+
+		local bar = {}
+		for _, hex in type(values.bar) == "table" and values.bar or {} do
+			local isread, value = pcall(Color3.fromHex, hex)
+			bar[#bar + 1] = isread and value or nil
+		end
+		library:setbar(bar)
+		library:settheme(colors)
+	end
+
+	-- every option's value and the theme
+	local function getconfigvalues()
+		local values = {}
+		-- extensions that aren't loaded right now keep the values they had
+		for flag, value in library.configvalues or {} do
+			if string.find(flag, "^extensions/") then
+				values[flag] = value
+			end
+		end
+		for flag, option in library.options do
+			values[flag] = option:getsaved()
+		end
+		values.theme = getthemevalues()
+		return values
+	end
+
+	-- gives options their values, canload can leave some out, returns how many got one
+	local function setvalues(values, canload)
+		local count = 0
+		library.isloading = true -- callbacks can check it
+		for flag, option in table.clone(library.options) do
+			if values[flag] ~= nil and (not canload or canload(flag)) then
+				local isset, reason = pcall(option.setsaved, option, values[flag])
+				if isset then
+					count = count + 1
+				else
+					warn("could not load " .. flag .. ": " .. tostring(reason))
+				end
+			end
+		end
+		library.isloading = false
+		return count
+	end
+
+	local function applyconfig(values)
+		if type(values.theme) == "table" then
+			applytheme(values.theme)
+		end
+		library.configvalues = values -- extensions that are loaded later get theirs from it
+		return setvalues(values)
+	end
+
+	-- codes are for sharing: the invite, an empty line and then what's in the file, with a line for each value
+	local invite = "discord.gg/spectralscripts"
+	local function createcode(kind, values)
+		values.type = kind
+		local keys = {}
+		for key in values do
+			keys[#keys + 1] = key
+		end
+		table.sort(keys)
+
+		local lines = {}
+		for index, key in keys do
+			lines[index] = httpservice:JSONEncode(key) .. ":" .. httpservice:JSONEncode(values[key])
+		end
+		return invite .. "\n\n{\n" .. table.concat(lines, ",\n") .. "\n}"
+	end
+
+	local function readcode(kind, code)
+		local text = string.match(code, "{.*}")
+		if not string.find(code, "%S") then
+			return nil, "paste a code first"
+		elseif not text then
+			local isstart = string.find(code, "{", 1, true)
+			return nil, isstart and "a part of the code is missing" or "that isn't a " .. kind .. " code"
+		end
+		local isread, values = pcall(httpservice.JSONDecode, httpservice, text)
+		if not isread or type(values) ~= "table" then
+			return nil, "a part of the code is missing"
+		end
+		if values.type ~= kind then
+			return nil, "that isn't a " .. kind .. " code"
+		end
+		return values
+	end
+
+	-- returns everything that would be in a config or theme as text to share
+	function library:exportconfig()
+		return createcode("config", getconfigvalues())
+	end
+
+	function library:exporttheme()
+		return createcode("theme", getthemevalues())
+	end
+
+	-- loads a code from the functions above, returns false and a reason when it can't
+	function library:importconfig(code)
+		local values, reason = readcode("config", code)
+		if not values then
+			return false, reason
+		end
+		return true, "loaded " .. applyconfig(values) .. " options"
+	end
+
+	function library:importtheme(code)
+		local values, reason = readcode("theme", code)
+		if not values then
+			return false, reason
+		end
+		applytheme(values)
+		return true, "loaded the theme"
+	end
+
+	-- saves every option's value and the theme to the folder of the game you're in
 	function library:saveconfig(name)
 		if not configfolder then
 			return false, noconfigs
 		end
-
-		local values = {}
-		for flag, option in library.options do
-			values[flag] = option:getsaved()
-		end
-		return savefile(configfolder, name, values)
+		return savefile(configfolder, name, getconfigvalues())
 	end
 
 	-- options that aren't in the config stay how they are
@@ -4298,16 +6724,7 @@ do
 			return false, message
 		end
 
-		library.isloading = true -- callbacks can check it
-		for flag, option in library.options do
-			if values[flag] ~= nil then
-				local isset, reason = pcall(option.setsaved, option, values[flag])
-				if not isset then
-					warn("could not load " .. flag .. ": " .. tostring(reason))
-				end
-			end
-		end
-		library.isloading = false
+		applyconfig(values)
 		return true, message
 	end
 
@@ -4327,11 +6744,7 @@ do
 			return false, "presets can't be changed"
 		end
 
-		local values = {}
-		for key, color in getthemecolors() do
-			values[key] = color:ToHex()
-		end
-		return savefile(themefolder, name, values)
+		return savefile(themefolder, name, getthemevalues())
 	end
 
 	function library:loadtheme(name)
@@ -4343,12 +6756,7 @@ do
 			return false, message
 		end
 
-		local colors = {}
-		for _, color in library.themecolors do
-			local isread, value = pcall(Color3.fromHex, values[color.key])
-			colors[color.key] = isread and value or nil
-		end
-		library:settheme(colors)
+		applytheme(values)
 		return true, message
 	end
 
@@ -4384,6 +6792,9 @@ do
 			callback = function(value)
 				if value then
 					field:set(value)
+					if actions.pick then
+						actions.pick(value)
+					end
 				end
 			end,
 		})
@@ -4407,8 +6818,14 @@ do
 
 		managesection:button(
 			{ name = "save", callback = run(actions.save) },
-			{ name = "load", callback = run(actions.load) }
+			{ name = actions.run and "run" or "load", callback = run(actions.run or actions.load) }
 		)
+		if actions.edit then
+			managesection:button(
+				{ name = "edit", callback = run(actions.edit) },
+				{ name = "unload", callback = run(actions.unload) }
+			)
+		end
 		managesection:button({
 			name = "delete",
 			callback = function()
@@ -4429,10 +6846,52 @@ do
 			end,
 		})
 		status = managesection:label(actions.hint)
+		return field, status, refresh
+	end
+
+	-- buttons to copy and import a code, with a box to paste it in
+	local function createcodemenu(section, name, export, import)
+		section.save = false
+		local box, status
+		section:button({
+			name = name == "theme" and "export" or "copy",
+			callback = function()
+				local text = export()
+				if setclipboard then
+					setclipboard(text)
+					status:set("copied, send it to anyone")
+				else
+					box:set(text)
+					box:selectall()
+					status:set("press ctrl and c to copy it")
+				end
+			end,
+		}, {
+			name = "import",
+			callback = function()
+				local isloaded, message = import(box:get())
+				if isloaded then
+					box:set("")
+				end
+				status:set(message)
+			end,
+		})
+		box = section:code({
+			name = "code",
+			placeholder = "paste a " .. name .. " code",
+			height = 54,
+			numbers = false,
+		})
+		status = section:label("paste one to import it")
 	end
 
 	-- fills a tab or subtab with everything for saving and loading configs
 	function tabclass:configmenu()
+		if self.ismenu then
+			return
+		end
+		self.ismenu = true
+
 		createfilemenu(self:section("configs", "left"), self:section("manage", "right"), "config", {
 			fill = true,
 			hint = gamename or noconfigs,
@@ -4449,10 +6908,20 @@ do
 				return library:deleteconfig(name)
 			end,
 		})
+		createcodemenu(self:section("share", "right"), "config", function()
+			return library:exportconfig()
+		end, function(code)
+			return library:importconfig(code)
+		end)
 	end
 
 	-- fills a tab or subtab with a picker for every theme color, and saving and loading themes
 	function tabclass:thememenu()
+		if self.ismenu then
+			return
+		end
+		self.ismenu = true
+
 		local colors = self:section("colors", "left")
 		colors.save = false
 
@@ -4467,6 +6936,12 @@ do
 				end,
 			})
 		end
+
+		createcodemenu(self:section("share", "left"), "theme", function()
+			return library:exporttheme()
+		end, function(code)
+			return library:importtheme(code)
+		end)
 
 		-- shows the new colors after a theme is loaded, the one being picked already matches
 		themehooks[#themehooks + 1] = function()
@@ -4494,11 +6969,1055 @@ do
 			end,
 		})
 	end
+
+	-- fills the ui settings subtab with what a script didn't add itself
+	local function addsettings(window, tab)
+		local names, defaults = table.clone(tab.sectionnames or {}), {}
+		local function add(name)
+			defaults[name] = tab:section(name, "left")
+			return defaults[name]
+		end
+
+		if not names.shine then
+			local shine = add("shine")
+			shine:toggle({
+				name = "shine",
+				default = library.shineenabled,
+				callback = function(value)
+					library:setshine(value)
+				end,
+			})
+			shine:dropdown({
+				name = "shows on",
+				items = { "accent bar", "title", "groupboxes", "overlays", "notifications" },
+				default = library.shineparts,
+				multi = true,
+				callback = function(parts)
+					library:setshineparts(parts)
+				end,
+			})
+		end
+		if not names.background then
+			local styles = { "none", "pattern" }
+			table.move(library.shadernames, 1, #library.shadernames, 3, styles)
+			add("background"):dropdown({
+				name = "style",
+				items = styles,
+				default = library.patternenabled and "pattern" or "none",
+				callback = function(style)
+					window:setbackground(style or "none")
+				end,
+			})
+		end
+		if not names.mobile then
+			add("mobile"):toggle({
+				name = "mobile buttons",
+				default = library.ismobile,
+				callback = function(value)
+					library:mobilebuttons():setvisible(value)
+				end,
+			})
+		end
+		tab.defaults = defaults
+	end
+
+	-- the extensions and configs tabs, every script has them at the bottom of its first window
+	function windowclass:addbuiltin()
+		for _, name in { "extensions", "configs" } do
+			local tab = createtab(self, name, self, self.pageholder, true)
+			tab.isbuiltin = true
+			self.builtin[name] = tab
+		end
+		self.builtin.extensions:extensionmenu()
+
+		local configs = self.builtin.configs
+		configs:subtab("configs"):configmenu()
+		configs:subtab("theme"):thememenu()
+		local settings = configs:subtab("ui settings")
+
+		-- after the script made its own options
+		task.defer(function()
+			if library.windows[1] == nil then
+				return -- it was unloaded already
+			end
+			local old = table.clone(library.options)
+			addsettings(self, settings)
+			setvalues(library.configvalues or {}, function(flag)
+				return old[flag] == nil
+			end)
+		end)
+	end
+
+	-- extensions, lua files that fill a subtab of their own
+	(function()
+		local extensionfolder = configfolder and string.gsub(configfolder, "configs$", "extensions") or nil
+		local noextensions = "this game has no extensions folder"
+		local stylekeys = { "title", "effect", "color", "color2", "autoload" }
+		local effectsteps = 12 -- how many colors an effect is made of
+		local defaulttitle = "example" -- what extensions without a title are called
+		local newscript = [[
+-- title = "example"
+
+-- groupboxes go on the left or right
+local main = extension:section("main", "left")
+local other = extension:section("other", "right")
+
+local toggle = main:toggle({
+    name = "toggle",
+    default = false,
+    callback = function(value)
+        print("toggle", value)
+    end,
+})
+
+local slider = main:slider({
+    name = "slider",
+    min = 0,
+    max = 100,
+    default = 50,
+    callback = function(value)
+        print("slider", value)
+    end,
+})
+
+local dropdown = other:dropdown({
+    name = "dropdown",
+    items = { "one", "two", "three" },
+    default = "one",
+    callback = function(value)
+        print("dropdown", value)
+    end,
+})
+
+-- .value is what an option is set to right now
+other:button({
+    name = "show values",
+    callback = function()
+        library:notify({
+            title = "example",
+            text = `{toggle.value}, {slider.value}, {dropdown.value}`,
+        })
+    end,
+})
+]]
+
+		-- they get a place in the text from 0 to 1, the time and the extension's two colors, and return a color
+		library.effects = {
+			gradient = function(x, _, first, second)
+				return first:Lerp(second, x)
+			end,
+			wave = function(x, time, first, second)
+				return first:Lerp(second, 0.5 + math.sin((x - time * 0.4) * math.pi * 2) * 0.5)
+			end,
+			rainbow = function(x, time)
+				return Color3.fromHSV((x * 0.6 - time * 0.2) % 1, 0.6, 1)
+			end,
+			pulse = function(_, time, first, second)
+				return first:Lerp(second, 0.5 + math.sin(time * 2.5) * 0.5)
+			end,
+			shine = function(x, time, first, second)
+				local distance = x - (time * 0.6 % 2 - 0.5)
+				return first:Lerp(second, math.exp(-40 * distance * distance))
+			end,
+		}
+		library.effectnames = { "none", "gradient", "wave", "rainbow", "pulse", "shine" }
+
+		-- a style is an effect with its colors, and everything that shows it
+		local styles = {}
+		local styleclass = {}
+		styleclass.__index = styleclass
+
+		local function createstyle(window)
+			local style = setmetatable({ window = window, targets = {}, parts = {} }, styleclass)
+			styles[#styles + 1] = style
+			return style
+		end
+
+		-- getlight returns how bright it is, from 0 for dim text to 1
+		function styleclass:add(instance, getlight)
+			self.targets[#self.targets + 1] = {
+				instance = instance,
+				getlight = getlight,
+				light = getlight(),
+				gradient = create("UIGradient", { Enabled = self.draw ~= nil, Parent = instance }),
+			}
+		end
+
+		-- the line on top of a section, it needs a white one over it because the accent color would tint it
+		function styleclass:addline(bar)
+			local line = create("Frame", {
+				Name = "effect",
+				BackgroundColor3 = "shine",
+				BorderSizePixel = 0,
+				Size = UDim2.fromScale(1, 1),
+				Visible = self.draw ~= nil,
+				ZIndex = 0, -- under the shine
+				Parent = bar,
+			})
+			self.parts[#self.parts + 1] = line
+			self:add(line, function()
+				return 1
+			end)
+		end
+
+		-- draw is a name in library.effects, a function like the ones in there or "none"
+		function styleclass:set(draw)
+			if type(draw) == "string" and draw ~= "none" then
+				draw = library.effects[draw] or error("there is no effect called " .. draw, 3)
+			end
+			self.draw = draw ~= "none" and draw or nil
+			for _, target in self.targets do
+				target.gradient.Enabled = self.draw ~= nil
+			end
+			for _, part in self.parts do
+				part.Visible = self.draw ~= nil
+			end
+		end
+
+		local function drawstyle(style, delta)
+			local time, dim = os.clock(), library.theme.textdim
+			local first = style.first or library.theme.accent
+			local second = style.second or first:Lerp(Color3.new(1, 1, 1), 0.6)
+			local colors = table.create(effectsteps + 1)
+			for step = 0, effectsteps do
+				colors[step + 1] = style.draw(step / effectsteps, time, first, second)
+			end
+
+			for _, target in style.targets do
+				target.light = target.light + (target.getlight() - target.light) * math.min(delta * 14, 1)
+				local points = table.create(effectsteps + 1)
+				for index, color in colors do
+					points[index] = ColorSequenceKeypoint.new((index - 1) / effectsteps, dim:Lerp(color, target.light))
+				end
+				target.gradient.Color = ColorSequence.new(points)
+			end
+		end
+
+		connect(runservice.RenderStepped, function(delta)
+			if not library.open or library.ismenuopen then
+				return
+			end
+			for _, style in styles do
+				if style.draw and isshown(style.targets[1].instance, style.window.gui) then
+					local isdrawn, reason = pcall(drawstyle, style, delta)
+					if not isdrawn then
+						warn("an effect stopped: " .. tostring(reason))
+						style:set("none")
+						if style.onfail then
+							style.onfail()
+						end
+					end
+				end
+			end
+		end)
+
+		-- an extension is its subtab, with these added
+		local extensionclass = setmetatable({}, { __index = tabclass })
+		extensionclass.__index = extensionclass
+
+		-- the text on the subtab
+		function extensionclass:settitle(title)
+			self.title = title
+			self.label.Text = title
+		end
+
+		-- the effect on the subtab and the lines of its sections
+		function extensionclass:seteffect(effect)
+			self.style:set(effect)
+			updatetab(self)
+		end
+
+		-- first replaces the accent color for everything in the extension, second is only for effects
+		-- leaving one out goes back to the theme's
+		function extensionclass:setcolors(first, second)
+			self.theme.accent = first
+			self.style.first, self.style.second = first, second
+			mixcolors()
+			for instance, entries in painted do
+				if library.scopes[instance] == self then
+					for property, entry in entries do
+						if entry.color == "accent" or entry.color == "glow" or entry.color == "rowselected" then
+							paint(instance, property, entry.color)
+						end
+					end
+				end
+			end
+		end
+
+		-- like signal:Connect(callback), and disconnects when the extension is unloaded
+		function extensionclass:connect(signal, callback)
+			local connection = signal:Connect(callback)
+			if self.isunloaded then
+				connection:Disconnect()
+			else
+				self.connections[#self.connections + 1] = connection
+			end
+			return connection
+		end
+
+		-- calls a function when the extension is unloaded
+		function extensionclass:onunload(callback)
+			self.unloadcallbacks[#self.unloadcallbacks + 1] = callback
+		end
+
+		-- ends everything it's doing
+		local function stop(extension)
+			extension.isunloaded = true
+			for _, callback in extension.unloadcallbacks do
+				task.spawn(callback)
+			end
+			for _, connection in extension.connections do
+				connection:Disconnect()
+			end
+			for thread in extension.threads do
+				if thread ~= coroutine.running() then
+					pcall(task.cancel, thread) -- the ones that are done can't be cancelled
+				end
+			end
+		end
+
+		-- takes the extension's things out of a list, get returns the instance something in it belongs to
+		local function removefrom(extension, list, get)
+			for index = #list, 1, -1 do
+				if library.scopes[get(list[index])] == extension then
+					table.remove(list, index)
+				end
+			end
+		end
+
+		-- removes the extension and its subtab
+		function extensionclass:unload()
+			if self.isunloaded then
+				return
+			end
+			local window, owner = self.window, self.owner
+
+			stop(self)
+			stopdrag()
+			stoplistening()
+			closepopup(window)
+			if owner.selected == self then
+				owner.tabs[1]:select()
+			end
+			table.remove(owner.tabs, table.find(owner.tabs, self))
+			table.remove(styles, table.find(styles, self.style))
+			if library.extensions[self.name] == self then
+				library.extensions[self.name] = nil
+			end
+
+			for flag in self.flags do
+				library.options[flag] = nil
+			end
+			local function getself(instance)
+				return instance
+			end
+			removefrom(self, window.pressables, getself)
+			removefrom(self, library.scrolls, getself)
+			removefrom(self, library.shines, function(shine)
+				return shine.instance
+			end)
+			removefrom(self, hotkeys, function(hotkey)
+				return hotkey.border
+			end)
+
+			local panel = window.previewpanel
+			if panel then
+				for _, preview in panel.previews do
+					if preview.page == self.page and preview.field then
+						preview.field:Destroy()
+					end
+				end
+				if panel.shown and panel.shown.page == self.page then
+					panel.shown = nil
+				end
+				removefrom(self, panel.previews, function(preview)
+					return preview.page
+				end)
+			end
+
+			local instances = {}
+			for instance, extension in library.scopes do
+				if extension == self then
+					instances[#instances + 1] = instance
+				end
+			end
+			for _, instance in instances do
+				painted[instance], library.scopes[instance] = nil, nil
+				instance:Destroy()
+			end
+			for index = #library.connections, 1, -1 do
+				if not library.connections[index].Connected then
+					table.remove(library.connections, index)
+				end
+			end
+
+			for _, hook in hotkeyhooks do
+				hook()
+			end
+			layouttabs(owner)
+		end
+
+		library.unloadcallbacks[#library.unloadcallbacks + 1] = function()
+			for _, extension in library.extensions do
+				stop(extension)
+			end
+		end
+
+		-- the lines like '-- title = "example"' at the start of a script, the other ones there and the rest of it
+		-- the older "-- @title example" works too
+		local function splitstyle(source)
+			local values, others, rest = {}, {}, source
+			while true do
+				local line, after = string.match(rest, "^([^\n]*)\n?(.*)$")
+				local key, value = string.match(line, "^%-%-%s*(%w+)%s*=%s*(.-)%s*$")
+				if key then
+					local text = string.gsub(string.gsub(value, '^"', ""), '"$', "")
+					if text == value and not table.find(stylekeys, key) then
+						key = nil -- a normal comment
+					end
+					value = text
+				else
+					key, value = string.match(line, "^%-%-%s*@(%w+)%s*(.-)%s*$")
+				end
+				if not key then
+					return values, others, rest
+				end
+
+				if table.find(stylekeys, key) then
+					values[key] = value ~= "" and value or nil
+				else
+					others[#others + 1] = line
+				end
+				rest = after
+			end
+		end
+
+		-- the title, effect, color, color2 and autoload a script has written at its start, all of them are text
+		function library:getstyle(source)
+			local values = splitstyle(source)
+			return values
+		end
+
+		-- returns the script with some of them changed, an empty text removes one
+		function library:setstyle(source, changes)
+			local values, others, rest = splitstyle(source)
+			for key, value in changes do
+				values[key] = value
+			end
+
+			local lines = {}
+			for _, key in stylekeys do
+				if values[key] and values[key] ~= "" then
+					local value = key == "autoload" and values[key] or '"' .. values[key] .. '"'
+					lines[#lines + 1] = "-- " .. key .. " = " .. value
+				end
+			end
+			table.move(others, 1, #others, #lines + 1, lines)
+			if #lines == 0 then
+				return rest
+			end
+			local gap = string.sub(rest, 1, 1) == "\n" and "\n" or "\n\n"
+			return table.concat(lines, "\n") .. gap .. rest
+		end
+
+		local function readcolor(hex)
+			local isread, color = pcall(Color3.fromHex, hex)
+			return hex and isread and color or nil
+		end
+
+		local function applystyle(extension, values)
+			extension:settitle(values.title or defaulttitle)
+			extension:setcolors(readcolor(values.color), readcolor(values.color2))
+			extension:seteffect(library.effects[values.effect] and values.effect or "none")
+		end
+
+		-- what scripts see: their own globals, and a task library that remembers the threads to stop them later
+		local function createenv(extension, original)
+			local function follow(thread)
+				if extension.isunloaded and thread ~= coroutine.running() then
+					pcall(task.cancel, thread)
+				end
+				extension.threads[thread] = true
+				return thread
+			end
+			local tasks = {}
+			for _, name in { "spawn", "defer", "delay" } do
+				tasks[name] = function(...)
+					return follow(task[name](...))
+				end
+			end
+
+			return setmetatable({
+				extension = extension,
+				library = library,
+				window = extension.window,
+				task = setmetatable(tasks, { __index = task }),
+			}, { __index = original })
+		end
+
+		-- puts the values of the last loaded config in the options that were just made
+		local function loadvalues(extension)
+			setvalues(library.configvalues or {}, function(flag)
+				return extension.flags[flag]
+			end)
+		end
+
+		-- the functions below return false and a reason when something goes wrong
+		-- runs a script in a subtab of its own, one that's already loaded with this name is replaced
+		function library:runextension(name, source)
+			local path, reason = getpath("", name, ".lua")
+			if not path then
+				return false, reason
+			end
+			name = reason
+
+			local owner = library.extensiontab
+			if not owner then
+				return false, "there is no tab for extensions"
+			end
+			local run, mistake = loadstring(source, "=" .. name)
+			if not run then
+				return false, mistake
+			end
+
+			local old = library.extensions[name]
+			local index, wasselected = nil, false
+			if old then
+				index, wasselected = table.find(owner.tabs, old), owner.selected == old
+				old:unload()
+			end
+
+			local extension = createtab(owner, name, owner.window, owner.page, false, {})
+			extension.flags, extension.connections, extension.unloadcallbacks = {}, {}, {}
+			extension.threads = setmetatable({}, { __mode = "k" })
+			extension.style = createstyle(owner.window)
+			extension.style.onfail = function()
+				updatetab(extension)
+			end
+			extension.style:add(extension.label, function()
+				return owner.selected == extension and 1 or extension.hovered and 0.85 or 0.5
+			end)
+			setmetatable(extension, extensionclass)
+			library.extensions[name] = extension
+			applystyle(extension, library:getstyle(source))
+			if index then
+				table.insert(owner.tabs, index, table.remove(owner.tabs))
+				layouttabs(owner)
+			end
+
+			setfenv(run, createenv(extension, getfenv(run)))
+			local isstarting, problem = true, nil
+			local thread = task.spawn(function()
+				local isdone, message = pcall(run, extension)
+				if isdone then
+					return
+				end
+				problem = tostring(message)
+				if not isstarting then
+					library:notify({ title = name, text = problem, duration = 10 })
+				end
+			end)
+			isstarting = false
+			extension.threads[thread] = true
+
+			if problem then
+				extension:unload()
+				return false, problem
+			end
+			if not extension.isunloaded then
+				loadvalues(extension)
+				if wasselected then
+					extension:select()
+				end
+			end
+			return true, "loaded " .. name
+		end
+
+		function library:unloadextension(name)
+			local _, realname = getpath("", name, ".lua")
+			local extension = library.extensions[realname]
+			if not extension then
+				return false, realname .. " isn't loaded"
+			end
+			extension:unload()
+			return true, "unloaded " .. realname
+		end
+
+		-- returns the text of a saved script
+		function library:readextension(name)
+			if not extensionfolder then
+				return false, noextensions
+			end
+			local path, reason = getpath(extensionfolder, name, ".lua")
+			if not path then
+				return false, reason
+			end
+			if not isfile(path) then
+				return false, reason .. " doesn't exist"
+			end
+			local isread, source = pcall(readfile, path)
+			if not isread then
+				return false, "could not read " .. reason
+			end
+			return source, "opened " .. reason
+		end
+
+		function library:loadextension(name)
+			local source, reason = library:readextension(name)
+			if not source then
+				return false, reason
+			end
+			return library:runextension(name, source)
+		end
+
+		function library:saveextension(name, source)
+			if not extensionfolder then
+				return false, noextensions
+			end
+			local path, reason = getpath(extensionfolder, name, ".lua")
+			if not path then
+				return false, reason
+			end
+			local issaved = pcall(writefile, path, source)
+			return issaved, issaved and "saved " .. reason or "could not save " .. reason
+		end
+
+		function library:deleteextension(name)
+			if not extensionfolder then
+				return false, noextensions
+			end
+			local isdeleted, message = deletefile(extensionfolder, name, ".lua")
+			if isdeleted then
+				library:unloadextension(name)
+			end
+			return isdeleted, message
+		end
+
+		-- the names of the saved ones, library.extensions has the loaded ones
+		function library:getextensions()
+			return extensionfolder and getnames(extensionfolder, "lua") or {}
+		end
+
+		local editorclass = {}
+		editorclass.__index = editorclass
+		local mineditor, maxeditor = Vector2.new(260, 200), Vector2.new(1200, 900)
+
+		function editorclass:place(x, y)
+			local limit = self.gui.AbsoluteSize - self.frame.AbsoluteSize
+			self.frame.Position = UDim2.fromOffset(
+				math.round(math.clamp(x, 0, math.max(limit.X, 0))),
+				math.round(math.clamp(y, 0, math.max(limit.Y, 0)))
+			)
+		end
+
+		function editorclass:setsize(width, height)
+			local screen = self.gui.AbsoluteSize
+			self.frame.Size = UDim2.fromOffset(
+				math.round(math.min(math.clamp(width, mineditor.X, maxeditor.X), screen.X)),
+				math.round(math.min(math.clamp(height, mineditor.Y, maxeditor.Y), screen.Y))
+			)
+		end
+
+		-- the first time it opens beside the window, or over it when there's no room
+		function editorclass:setopen(isopen)
+			self.isopen = isopen
+			if isopen and not self.isplaced then
+				self.isplaced = true
+				local window, screen = self.window.frame, self.gui.AbsoluteSize
+				local corner = window.AbsolutePosition - self.window.gui.AbsolutePosition
+				local size = Vector2.new(480, 420):Min(screen - Vector2.new(16, 16))
+				self:setsize(size.X, size.Y)
+				local x = corner.X + window.AbsoluteSize.X + 8
+				if x + size.X > screen.X then
+					x = corner.X - size.X - 8
+				end
+				self:place(x >= 0 and x or screen.X - size.X - 8, corner.Y)
+			end
+			updatevisibility()
+		end
+
+		function editorclass:getsaved()
+			if not self.isplaced then
+				return nil
+			end
+			local position, size = self.frame.Position, self.frame.Size
+			return {
+				x = position.X.Offset,
+				y = position.Y.Offset,
+				width = size.X.Offset,
+				height = size.Y.Offset,
+				mobile = library.ismobile,
+			}
+		end
+
+		function editorclass:setsaved(saved)
+			-- a place from a computer doesn't fit on a phone
+			if (saved.mobile == true) == library.ismobile then
+				self.isplaced = true
+				self:setsize(tonumber(saved.width) or 480, tonumber(saved.height) or 420)
+				self:place(tonumber(saved.x) or 0, tonumber(saved.y) or 0)
+			end
+		end
+
+		-- a window of its own with a groupbox that fills it, drag its edge to move it and its corner to resize it
+		local function createeditor(window)
+			local gui, frame, surface = createpanel(
+				windoworder + 1,
+				Vector2.zero,
+				Vector2.new(480, 420),
+				sectionshinewidth,
+				sectionshineglow,
+				"accent bar"
+			)
+			local editor = setmetatable({
+				window = window,
+				gui = gui,
+				frame = frame,
+				storage = window.storage,
+				pressables = {},
+				isopen = false,
+			}, editorclass)
+
+			local title = createlabel(surface, "editor", "text")
+			title.FontFace = library.boldfont
+			title.Position = UDim2.fromOffset(edge, accentheight)
+			title.Size = UDim2.new(1, -edge * 2, 0, headerheight)
+
+			local close = createlabel(surface, "close", "textdim")
+			close.Active = true
+			close.AnchorPoint = Vector2.new(1, 0)
+			close.Position = UDim2.new(1, -edge, 0, accentheight)
+			close.Size = UDim2.fromOffset(40, headerheight)
+			close.TextXAlignment = Enum.TextXAlignment.Right
+			makepressable(editor, close, function(ishovered)
+				fadetext(close, ishovered and "text" or "textdim")
+			end, function()
+				editor:setopen(false)
+			end)
+
+			local holder = create("Frame", {
+				Name = "holder",
+				BackgroundTransparency = 1,
+				Position = UDim2.fromOffset(edge, accentheight + headerheight),
+				Size = UDim2.new(1, -edge * 2, 1, -accentheight - headerheight - edge),
+				Parent = surface,
+			})
+			editor.section = createsection(editor, holder, "", "extensions/editor")
+			editor.section.save = false
+
+			makedraggable(editor)
+			makeresizable(editor)
+			connect(gui:GetPropertyChangedSignal("AbsoluteSize"), function()
+				local size, position = frame.Size, frame.Position
+				editor:setsize(size.X.Offset, size.Y.Offset)
+				editor:place(position.X.Offset, position.Y.Offset)
+			end)
+			library.panels[#library.panels + 1] = editor
+			library.options["overlays/editor"] = editor -- configs save where it is
+			return editor
+		end
+
+		-- makes this the tab extensions are in, with a subtab to manage them and a window to write them
+		-- the ones that load by themselves are loaded right away
+		function tabclass:extensionmenu()
+			if library.extensiontab == self then
+				return
+			elseif library.extensiontab then
+				error("there's already a tab for extensions", 2)
+			end
+			library.extensiontab = self
+
+			local menu, editor = self:subtab("loading/saving"), createeditor(self.window)
+			library.editor = editor
+
+			local code, field, status, refresh, editorstatus
+			local opened = "" -- the name of the script in the editor
+			local savedcode = "" -- what it was when it was opened or saved, to know if there are changes
+			local confirmed -- the button that drops the changes when it's pressed again
+			local isreading = false -- the script changes the style controls instead of the other way around
+
+			local function setstatus(message)
+				status:set(message)
+				editorstatus:set(message)
+			end
+
+			-- a mistake like "name:12: something" lights up line 12
+			local function report(message)
+				local line = string.match(message, "^[%w _%-]+:(%d+):")
+				code:markline(tonumber(line))
+				return message
+			end
+
+			-- false when there are changes that would be lost, pressing the same button again drops them
+			local function candrop(button)
+				if code:get() == savedcode or confirmed == button then
+					confirmed = nil
+					return true
+				end
+				confirmed = button
+				return false
+			end
+
+			local look = menu:section("look", "right")
+			look.save = false
+			local preview = look:label(defaulttitle)
+			local previewlabel = preview.row.clip.value
+			previewlabel.FontFace = library.boldfont
+			local style = createstyle(self.window)
+
+			-- changes the lines at the start of the script, and the extension right away when it's loaded
+			local controls = {}
+			local function showstyle(values)
+				local effect = library.effects[values.effect] and values.effect or "none"
+				style.first, style.second = readcolor(values.color), readcolor(values.color2)
+				style:set(effect)
+				paint(previewlabel, "TextColor3", style.draw and "shine" or "accent")
+				if effect == "none" and style.first then
+					previewlabel.TextColor3 = style.first
+				end
+				preview:set(values.title or defaulttitle)
+			end
+			local function change(key)
+				return function(value)
+					if isreading then
+						return
+					end
+					if typeof(value) == "Color3" then
+						value = value:ToHex()
+					end
+					isreading = true
+					code:set(library:setstyle(code:get(), { [key] = value }))
+					isreading = false
+
+					local values = library:getstyle(code.value)
+					showstyle(values)
+					local extension = library.extensions[opened]
+					if extension and key ~= "autoload" then
+						applystyle(extension, values)
+					end
+				end
+			end
+
+			-- shows what's written in the script
+			local function readstyle()
+				if isreading then
+					return
+				end
+				isreading = true
+				local values = library:getstyle(code.value)
+				local first = readcolor(values.color) or library.theme.accent
+				controls.title:set(values.title or "")
+				controls.effect:set(table.find(library.effectnames, values.effect) and values.effect or "none")
+				controls.color:set(first)
+				controls.color2:set(readcolor(values.color2) or first:Lerp(Color3.new(1, 1, 1), 0.6))
+				controls.autoload:set(values.autoload == "true")
+				showstyle(values)
+				isreading = false
+			end
+
+			controls.title =
+				look:textfield({ name = "title", placeholder = defaulttitle, callback = change("title") })
+			controls.effect = look:dropdown({
+				name = "effect",
+				items = library.effectnames,
+				default = "none",
+				callback = function(effect)
+					change("effect")(effect ~= "none" and effect or "")
+				end,
+			})
+			controls.color = look:colorpicker({
+				name = "color",
+				default = library.theme.accent,
+				alpha = false,
+				callback = change("color"),
+			})
+			controls.color2 = look:colorpicker({
+				name = "second color",
+				default = library.theme.glow,
+				alpha = false,
+				callback = change("color2"),
+			})
+			controls.autoload = look:toggle({
+				name = "load by itself",
+				callback = function(value)
+					change("autoload")(value and "true" or "")
+				end,
+			})
+			look:label("press save to keep it")
+
+			local function open(name)
+				local source, message = library:readextension(name)
+				if source then
+					opened = string.lower(name)
+					code:set(source)
+					savedcode = code.value
+				end
+				return source, message
+			end
+
+			local function save(name)
+				local source = code:get()
+				-- the name of another script was typed or picked, saving would replace that one
+				local _, realname = getpath("", name, ".lua")
+				local button = "save " .. realname
+				if realname ~= opened and confirmed ~= button and table.find(library:getextensions(), realname) then
+					confirmed = button
+					return false, "press save again to replace " .. realname
+				end
+				local issaved, message = library:saveextension(name, source)
+				if issaved then
+					opened = string.lower(string.match(name, "^%s*(.-)%s*$"))
+					savedcode, confirmed = source, nil
+				end
+				return issaved, message
+			end
+
+			-- runs what's in the editor, also when it isn't saved
+			local function runcode(name)
+				local isloaded, message = library:runextension(name, code:get())
+				if isloaded then
+					local _, realname = getpath("", name, ".lua")
+					opened = realname
+					code:markline()
+				else
+					report(message)
+				end
+				return isloaded, message
+			end
+
+			field, status, refresh =
+				createfilemenu(menu:section("extensions", "left"), menu:section("manage", "left"), "extension", {
+					rows = 6,
+					hint = extensionfolder and gamename or noextensions,
+					get = function()
+						return library:getextensions()
+					end,
+					pick = function(name)
+						if name == opened then
+							setstatus(name .. " is in the editor")
+						elseif candrop("pick " .. name) then
+							local _, message = open(name)
+							setstatus(message)
+						else
+							setstatus("press edit to drop the changes in the editor")
+						end
+					end,
+					save = function(name)
+						local issaved, message = save(name)
+						editorstatus:set(message)
+						return issaved, message
+					end,
+					run = function(name)
+						local _, realname = getpath("", name, ".lua")
+						if name == "" or realname == opened then
+							local isloaded, message = runcode(name ~= "" and name or "untitled")
+							editorstatus:set(message)
+							return isloaded, message
+						end
+						return library:loadextension(name)
+					end,
+					edit = function(name)
+						local _, realname = getpath("", name, ".lua")
+						if name ~= "" and realname ~= opened then
+							local source, message = open(name)
+							if not source then
+								return source, message
+							end
+						end
+						confirmed = nil
+						editor:setopen(true)
+						editorstatus:set("editing " .. opened)
+						return true, opened ~= "" and "opened " .. opened or "write it in the editor"
+					end,
+					unload = function(name)
+						return library:unloadextension(name)
+					end,
+					delete = function(name)
+						return library:deleteextension(name)
+					end,
+				})
+
+			local script = editor.section
+			script:button({
+				name = "run",
+				callback = function()
+					local name = opened ~= "" and opened or field.box.Text
+					local _, message = runcode(name ~= "" and name or "untitled")
+					setstatus(message)
+				end,
+			}, {
+				name = "save",
+				callback = function()
+					local _, message = save(field.box.Text) -- the name is typed in the main window
+					setstatus(message)
+					refresh()
+				end,
+			}, {
+				name = "new",
+				callback = function()
+					if not candrop("new") then
+						setstatus("press new again to drop the changes")
+						return
+					end
+					opened = ""
+					field:set("")
+					code:set(newscript)
+					savedcode = code.value
+					setstatus("save it to give it a name")
+				end,
+			})
+			script:button({
+				name = "select all",
+				callback = function()
+					code:selectall()
+				end,
+			}, {
+				name = "copy all",
+				callback = function()
+					if setclipboard then
+						setclipboard(code:get())
+						setstatus("copied the script")
+					else
+						code:selectall()
+						setstatus("press ctrl and c to copy it")
+					end
+				end,
+			})
+			editorstatus = script:label("run tries it without saving")
+			code = script:code({ name = "lua", default = newscript, fill = true, callback = readstyle })
+			savedcode = code.value
+
+			style:add(previewlabel, function()
+				return 1
+			end)
+			readstyle()
+			themehooks[#themehooks + 1] = function()
+				readstyle()
+			end
+
+			-- after the script made its own tabs and options, so extensions can use them
+			task.defer(function()
+				if library.extensiontab ~= self then
+					return
+				end
+				for _, name in library:getextensions() do
+					local source = library:readextension(name)
+					if source and library:getstyle(source).autoload == "true" then
+						local isloaded, message = library:runextension(name, source)
+						if not isloaded then
+							library:notify({ title = "could not load " .. name, text = message, duration = 10 })
+						end
+					end
+				end
+			end)
+		end
+	end)()
 end
 
 -- the esp preview, in a function of its own because luau only allows 200 locals in one
 (function()
 	local panelwidth = 250
+	local minpanel, maxpanel = Vector2.new(170, 220), Vector2.new(500, 800)
 	local panelgap = 8 -- space between the window and the panel
 	local snapdistance = 14 -- how close the panel has to be dragged to stick to the window again
 	local fieldofview = 26
@@ -4702,15 +8221,47 @@ end
 
 	local panelclass = {}
 
-	-- next to the window, on the left when there's no room on the right
-	function panelclass:getdock()
-		local frame = self.window.frame
-		local corner = frame.AbsolutePosition - self.window.gui.AbsolutePosition
-		local x = corner.X + frame.AbsoluteSize.X + panelgap
-		if x + panelwidth > self.gui.AbsoluteSize.X then
-			x = corner.X - panelgap - panelwidth
+	-- smaller on small screens, so it fits beside the window
+	function panelclass:getwidth()
+		if not library.ismobile then
+			return panelwidth
 		end
-		return Vector2.new(x, corner.Y)
+		local screen = self.gui.AbsoluteSize
+		if screen.Y > screen.X then -- it's under the window there
+			return math.min(self.window.frame.Size.X.Offset, maxpanel.X)
+		end
+		return math.floor(math.clamp(screen.X * 0.34 - panelgap * 3, minpanel.X, panelwidth))
+	end
+
+	-- next to the window, on the left when there's no room on the right and under it on a narrow screen
+	-- returns the position and how tall it should be there
+	function panelclass:getdock()
+		local frame, screen = self.window.frame, self.gui.AbsoluteSize
+		local corner = frame.AbsolutePosition - self.window.gui.AbsolutePosition
+		local size, width = frame.AbsoluteSize, self.frame.Size.X.Offset
+
+		local right, left = corner.X + size.X + panelgap, corner.X - panelgap - width
+		if right + width <= screen.X then
+			return Vector2.new(right, corner.Y), size.Y
+		elseif left >= 0 then
+			return Vector2.new(left, corner.Y), size.Y
+		end
+
+		local under = corner.Y + size.Y + panelgap
+		if under + minpanel.Y <= screen.Y then
+			return Vector2.new(corner.X, under), math.min(size.Y, screen.Y - under)
+		end
+		return Vector2.new(right, corner.Y), size.Y -- kept on the screen by place
+	end
+
+	-- resizes the panel, until then it's as tall as the window
+	function panelclass:setsize(width, height)
+		local screen = self.gui.AbsoluteSize
+		self.isresized = true
+		self.frame.Size = UDim2.fromOffset(
+			math.round(math.min(math.clamp(width, minpanel.X, maxpanel.X), screen.X)),
+			math.round(math.min(math.clamp(height, minpanel.Y, maxpanel.Y), screen.Y))
+		)
 	end
 
 	function panelclass:place(position)
@@ -4724,16 +8275,29 @@ end
 	-- called while it's dragged, it moves along with the window until it's pulled away from it
 	function panelclass:setposition(x, y)
 		local position = Vector2.new(x, y)
-		self.isdocked = (position - self:getdock()).Magnitude <= snapdistance
-		self:place(self.isdocked and self:getdock() or position)
+		local dock = self:getdock()
+		self.isdocked = (position - dock).Magnitude <= snapdistance
+		self:place(self.isdocked and dock or position)
 	end
 
 	function panelclass:getsaved()
-		local position = self.frame.Position
-		return { docked = self.isdocked, x = position.X.Offset, y = position.Y.Offset }
+		local position, size = self.frame.Position, self.frame.Size
+		return {
+			docked = self.isdocked,
+			x = position.X.Offset,
+			y = position.Y.Offset,
+			width = self.isresized and size.X.Offset or nil,
+			height = self.isresized and size.Y.Offset or nil,
+			mobile = library.ismobile,
+		}
 	end
 
 	function panelclass:setsaved(saved)
+		-- a size from a computer is too big for a phone
+		local issamekind = (saved.mobile == true) == library.ismobile
+		if issamekind and tonumber(saved.width) and tonumber(saved.height) then
+			self:setsize(tonumber(saved.width), tonumber(saved.height))
+		end
 		self.isdocked = saved.docked == true
 		if not self.isdocked then
 			self:place(Vector2.new(tonumber(saved.x) or 0, tonumber(saved.y) or 0))
@@ -4768,7 +8332,13 @@ end
 		end
 
 		if self.isdocked then
-			self:place(self:getdock())
+			local position, height = self:getdock()
+			local width, size = self:getwidth(), self.frame.Size
+			if not self.isresized and (width ~= size.X.Offset or height ~= size.Y.Offset) then
+				self.frame.Size = UDim2.fromOffset(width, height)
+				position = self:getdock()
+			end
+			self:place(position)
 		end
 		if not self.isloading then
 			task.spawn(self.load, self)
@@ -4850,11 +8420,13 @@ end
 			end, function() end)
 		end)
 		makedraggable(panel)
+		makeresizable(panel)
 		connect(runservice.RenderStepped, function(delta)
 			panel:step(delta)
 		end)
 
 		window.previewpanel = panel
+		window:addshaderwell(well)
 		library.options["overlays/preview"] = panel -- configs save where it is
 		return panel
 	end
@@ -4879,6 +8451,11 @@ end
 		return preview
 	end
 end)()
+
+-- the option at a path like "combat/general/main/option one", the same paths configs use
+function library:getoption(path)
+	return library.options[path]
+end
 
 -- calls a function when the library is unloaded
 function library:onunload(callback)
@@ -4919,8 +8496,18 @@ function library:unload()
 	table.clear(library.overlays)
 	table.clear(library.notifications)
 	library.notificationgui = nil
+	library.mobile = nil
+	table.clear(library.bars)
+	table.clear(library.patterns)
+	table.clear(library.panels)
+	table.clear(library.grips)
+	table.clear(library.scrolls)
 	table.clear(library.shines)
 	table.clear(library.options)
+	table.clear(library.extensions)
+	table.clear(library.scopes)
+	library.extensiontab = nil
+	library.editor = nil
 	table.clear(hotkeys)
 	table.clear(painted)
 	table.clear(themehooks)
