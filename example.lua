@@ -5,6 +5,7 @@ local library = getgenv().library
 local window = library:window({
 	title = "spectral",
 	accenttitle = "scripts", -- shown in the accent color
+	build = "developer", -- in the top right
 	size = Vector2.new(560, 480),
 })
 
@@ -102,12 +103,25 @@ for _, tab in { combat, render, environment, character } do
 	)
 end
 
-local interface = configs:section("interface", "left")
-interface:toggle({
+configs:subtab("configs")
+configs:subtab("theme")
+local uisettings = configs:subtab("ui settings")
+
+local shine = uisettings:section("shine", "left")
+shine:toggle({
 	name = "shine",
 	default = library.shineenabled,
 	callback = function(value)
 		library:setshine(value)
+	end,
+})
+shine:dropdown({
+	name = "shows on",
+	items = { "accent bar", "title", "groupboxes" },
+	default = library.shineparts,
+	multi = true, -- any number of items can be picked
+	callback = function(parts)
+		library:setshineparts(parts)
 	end,
 })
 

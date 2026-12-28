@@ -25,6 +25,7 @@ local library = {
 	shines = {},
 	open = true,
 	shineenabled = true,
+	shineparts = { "accent bar", "title", "groupboxes" }, -- what has a shine, change it with setshineparts
 	togglekey = Enum.KeyCode.RightControl,
 	theme = {
 		outline = Color3.fromRGB(9, 9, 10),
@@ -78,11 +79,14 @@ local fieldheight = 20 -- dropdowns and text fields
 local fieldgap = 4 -- space under a field
 local letterdrop = 6 -- how far typed letters rise and deleted ones fall
 local caretheight = 12
+local scrollspeed = 30 -- how many pixels long text scrolls each second
+local scrollwait = 1.5 -- how long it rests at the start and end
+local scrollfade = 0.25
 local fieldpadding = 5 -- space beside the text in a field or list
 local listrows = 4 -- how many items a list shows before it scrolls
 local dropdownrows = 6
 local patternsize = 64 -- the same size as the image
-local patterntransparency = 0.95
+local patterntransparency = 0.925
 local shadowsize = 24 -- how far the window's shadow reaches
 local cogsize = 12 -- the same size as the image, scaling it would blur it
 local popupwidth = 150
@@ -165,7 +169,7 @@ local function getimage(name, assetid)
 end
 
 local cogimage = getimage("cogsmooth.png", "rbxassetid://94267267860011")
-local patternimage = getimage("pattern.png", "rbxassetid://101268397566190")
+local patternimage = getimage("hexagons.png", "rbxassetid://133935300510940")
 local shadowimage = getimage("shadow.png", "rbxassetid://120339600492523")
 
 local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
@@ -527,15 +531,20 @@ end
 
 local shinefalloff = getfalloff()
 
--- remembers a shine so library:setshine can show or hide it
-local function addshine(instance)
-	instance.Visible = library.shineenabled
-	library.shines[#library.shines + 1] = instance
+local function updateshine(shine)
+	shine.instance.Visible = library.shineenabled and table.find(library.shineparts, shine.part) ~= nil
+end
+
+-- remembers a shine so it can be shown or hidden later, part is one of library.shineparts
+local function addshine(instance, part)
+	local shine = { instance = instance, part = part }
+	library.shines[#library.shines + 1] = shine
+	updateshine(shine)
 end
 
 -- a white glint that slowly crosses an accent bar and lights up the area around it
 -- the glow is made of 1px rows that get shorter and fainter further from the bar
-local function createshine(bar, width, reach)
+local function createshine(bar, width, reach, part)
 	local clip = create("Frame", {
 		Name = "shine",
 		BackgroundTransparency = 1,
@@ -576,7 +585,7 @@ local function createshine(bar, width, reach)
 	addlight("shine", reach, width * 0.6, accentheight, 1)
 
 	animate(glint, shinetween, { Position = UDim2.fromScale(1, 0) })
-	addshine(clip)
+	addshine(clip, part)
 end
 
 -- the same shine for text, a glowing white copy on top that only shows where the light is
@@ -598,7 +607,7 @@ local function createtextshine(label, text)
 		animate(gradient, shinetween, { Offset = Vector2.new(1, 0) })
 	end
 
-	addshine(copy)
+	addshine(copy, "title")
 end
 
 local function updatepopup(popup)
@@ -868,25 +877,33 @@ function pickerclass:set(color, alpha)
 	setpicker(self, hue, saturation, brightness, math.clamp(alpha or self.alpha, 0, 1))
 end
 
--- lists and dropdowns, one of their items can be selected
+-- lists and dropdowns, one of their items can be selected, or any number of them with multi
+-- value is the selected item, or a list of them with multi
 local choiceclass = {}
 choiceclass.__index = choiceclass
 
+local function isselected(choice, item)
+	if choice.multi then
+		return table.find(choice.value, item) ~= nil
+	end
+	return item == choice.value
+end
+
 local function updateitem(choice, index)
 	local row, item = choice.rows[index], choice.items[index]
-	local isselected = item ~= nil and item == choice.value
+	local islit = item ~= nil and isselected(choice, item)
 
 	row.frame.Visible = item ~= nil
 	local color = index % 2 == 0 and "rowlight" or "rowdark"
-	if isselected then
+	if islit then
 		color = "rowselected"
 	elseif row.hovered then
 		color = "rowhover"
 	end
 	row.frame.BackgroundColor3 = library.theme[color]
-	row.mark.Visible = isselected
+	row.mark.Visible = islit
 	row.label.Text = item ~= nil and tostring(item) or ""
-	row.label.TextColor3 = library.theme[isselected and "accent" or row.hovered and "text" or "textdim"]
+	row.label.TextColor3 = library.theme[islit and "accent" or row.hovered and "text" or "textdim"]
 end
 
 local function updateitems(choice)
@@ -895,13 +912,49 @@ local function updateitems(choice)
 	end
 end
 
--- selects an item, or nothing when value is nil
-function choiceclass:set(value)
-	if value ~= nil and not table.find(self.items, value) then
-		error(tostring(value) .. " isn't one of the items", 2)
+-- puts the values in the same order as the items
+local function sortvalues(choice, values)
+	for _, value in values do
+		if not table.find(choice.items, value) then
+			error(tostring(value) .. " isn't one of the items", 3)
+		end
 	end
-	if value == self.value then
-		return
+
+	local sorted = {}
+	for _, item in choice.items do
+		if table.find(values, item) then
+			sorted[#sorted + 1] = item
+		end
+	end
+	return sorted
+end
+
+local function issame(first, second)
+	if #first ~= #second then
+		return false
+	end
+	for index, value in first do
+		if value ~= second[index] then
+			return false
+		end
+	end
+	return true
+end
+
+-- selects an item, or nothing when value is nil, with multi it's a list of items
+function choiceclass:set(value)
+	if self.multi then
+		value = sortvalues(self, value or {})
+		if issame(value, self.value) then
+			return
+		end
+	else
+		if value ~= nil and not table.find(self.items, value) then
+			error(tostring(value) .. " isn't one of the items", 2)
+		end
+		if value == self.value then
+			return
+		end
 	end
 
 	self.value = value
@@ -910,8 +963,26 @@ function choiceclass:set(value)
 		self.onchange()
 	end
 	if self.callback then
-		task.spawn(self.callback, value)
+		-- a copy, so changing it doesn't change what's selected
+		task.spawn(self.callback, self.multi and table.clone(value) or value)
 	end
+end
+
+-- what pressing an item does
+local function pickitem(choice, item)
+	if not choice.multi then
+		choice:set(item)
+		return
+	end
+
+	local values = table.clone(choice.value)
+	local index = table.find(values, item)
+	if index then
+		table.remove(values, index)
+	else
+		values[#values + 1] = item
+	end
+	choice:set(values)
 end
 
 -- replaces the items, the selected one stays selected if it's still there
@@ -926,7 +997,16 @@ function choiceclass:setitems(items)
 	if self.onresize then
 		self.onresize()
 	end
-	if self.value ~= nil and not table.find(self.items, self.value) then
+
+	if self.multi then
+		local values = {}
+		for _, value in self.value do
+			if table.find(self.items, value) then
+				values[#values + 1] = value
+			end
+		end
+		self:set(values)
+	elseif self.value ~= nil and not table.find(self.items, self.value) then
 		self:set(nil)
 	end
 end
@@ -1100,6 +1180,93 @@ function sectionclass:slider(options)
 	return slider
 end
 
+-- scrolls text that's too long to its end, then fades back to the start and repeats
+-- mover holds the text, getoverflow returns how many pixels don't fit and fade(isshown, info) fades the text
+-- returns a function that starts over, or stops when called with false
+local function createmarquee(mover, getoverflow, fade)
+	local thread, tween = nil, nil
+	local isfaded = false
+
+	local function slide(x, info)
+		tween = animate(mover, info, { Position = UDim2.new(UDim.new(0, x), mover.Position.Y) })
+	end
+
+	local function run()
+		task.wait(scrollwait)
+		while mover:IsDescendantOf(game) do
+			local overflow = getoverflow()
+			if overflow <= 0 then
+				break
+			end
+
+			local duration = overflow / scrollspeed
+			slide(-overflow, TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut))
+			task.wait(duration + scrollwait)
+
+			isfaded = true
+			local info = TweenInfo.new(scrollfade)
+			fade(false, info)
+			task.wait(scrollfade)
+			slide(0, snaptween)
+			fade(true, info)
+			task.wait(scrollfade)
+			isfaded = false
+			task.wait(scrollwait)
+		end
+		thread = nil
+	end
+
+	return function(isrunning)
+		if thread then
+			task.cancel(thread)
+			thread = nil
+		end
+		if tween then
+			tween:Cancel()
+			tween = nil
+		end
+		if isfaded then
+			isfaded = false
+			fade(true, snaptween)
+		end
+		if isrunning then
+			thread = task.spawn(run)
+		end
+	end
+end
+
+-- a label that scrolls when its text is too long, returns the label and a function that changes the text
+local function createscrolllabel(parent, position, size)
+	local clip = create("Frame", {
+		Name = "clip",
+		BackgroundTransparency = 1,
+		ClipsDescendants = true,
+		Position = position,
+		Size = size,
+		Parent = parent,
+	})
+	local label = createlabel(clip, "", "text")
+	label.Name = "value"
+
+	local setscrolling = createmarquee(label, function()
+		return label.TextBounds.X - clip.AbsoluteSize.X
+	end, function(isshown, info)
+		animate(label, info, { TextTransparency = isshown and 0 or 1 })
+		animate(label.UIStroke, info, { Transparency = isshown and 0.2 or 1 })
+	end)
+
+	return label,
+		function(text)
+			if text == label.Text then
+				return
+			end
+			setscrolling(false)
+			label.Position = UDim2.fromOffset(0, -1)
+			label.Text = text
+			setscrolling(true)
+		end
+end
+
 -- a name with an empty box under it
 local function createfieldframe(section, name, height)
 	local row = createrow(section, name, rowheight + height + fieldgap)
@@ -1136,7 +1303,7 @@ local function createfield(section, name, height)
 end
 
 -- the scrolling rows of a list or dropdown, onpick runs when one is pressed
-local function createchoice(window, parent, onpick)
+local function createchoice(window, parent, multi, onpick)
 	local scroll = create("ScrollingFrame", {
 		Name = "items",
 		BackgroundTransparency = 1,
@@ -1152,7 +1319,13 @@ local function createchoice(window, parent, onpick)
 		Parent = parent,
 	})
 
-	local choice = setmetatable({ items = {}, rows = {}, scroll = scroll }, choiceclass)
+	local choice = setmetatable({
+		items = {},
+		rows = {},
+		scroll = scroll,
+		multi = multi == true,
+		value = multi and {} or nil,
+	}, choiceclass)
 
 	function choice.addrow(index)
 		local frame = create("Frame", {
@@ -1184,7 +1357,7 @@ local function createchoice(window, parent, onpick)
 			row.hovered = ishovered
 			updateitem(choice, index)
 		end, function()
-			choice:set(choice.items[index])
+			pickitem(choice, choice.items[index])
 			if onpick then
 				onpick()
 			end
@@ -1194,21 +1367,21 @@ local function createchoice(window, parent, onpick)
 	return choice
 end
 
--- a scrolling box of items, options are name, items, default, rows and callback
+-- a scrolling box of items, options are name, items, default, rows, multi and callback
 function sectionclass:list(options)
 	local rows = options.rows or listrows
 	local frame, surface = createfield(self, options.name, rows * rowheight + 4)
 	self.window.pressables[#self.window.pressables + 1] = frame
 
 	surface.BackgroundColor3 = library.theme.rowdark
-	local list = createchoice(self.window, surface)
+	local list = createchoice(self.window, surface, options.multi)
 	list:setitems(options.items or {})
 	list:set(options.default)
 	list.callback = options.callback -- added last so the default doesn't call it
 	return list
 end
 
--- a box that unrolls a list of items, options are name, items, default and callback
+-- a box that unrolls a list of items, options are name, items, default, multi and callback
 function sectionclass:dropdown(options)
 	if self.ispopup then
 		error("a dropdown can't be inside a settings popup", 2)
@@ -1218,11 +1391,8 @@ function sectionclass:dropdown(options)
 	local frame, surface, light = createfield(self, options.name, fieldheight)
 	addshade(surface)
 
-	local valuelabel = createlabel(surface, "", "text")
-	valuelabel.Name = "value"
-	valuelabel.Position = UDim2.fromOffset(fieldpadding, -1)
-	valuelabel.Size = UDim2.new(1, -fieldpadding * 2 - 10, 1, 0)
-	valuelabel.TextTruncate = Enum.TextTruncate.AtEnd
+	local valuelabel, setvalue =
+		createscrolllabel(surface, UDim2.fromOffset(fieldpadding, 0), UDim2.new(1, -fieldpadding * 2 - 12, 1, 0))
 
 	-- a plus that turns into a minus while the dropdown is open
 	local function createline(width, height)
@@ -1256,7 +1426,11 @@ function sectionclass:dropdown(options)
 		Size = UDim2.new(1, -4, 1, -4),
 		Parent = popup.content,
 	})
-	local dropdown = createchoice(window, holder, function()
+	local dropdown = createchoice(window, holder, options.multi, function()
+		if options.multi then
+			return -- stays open to pick more
+		end
+
 		-- closes a frame later, so the press doesn't also reach what's behind the popup
 		task.delay(0, function()
 			if window.popup == popup then
@@ -1266,9 +1440,17 @@ function sectionclass:dropdown(options)
 	end)
 
 	function dropdown.onchange()
-		local value = dropdown.value
-		valuelabel.Text = value ~= nil and tostring(value) or "none"
-		valuelabel.TextColor3 = library.theme[value ~= nil and "text" or "textdim"]
+		local values = dropdown.value
+		if not dropdown.multi then
+			values = { dropdown.value }
+		end
+
+		local names = {}
+		for index, value in values do
+			names[index] = tostring(value)
+		end
+		setvalue(#names > 0 and table.concat(names, ", ") or "none")
+		valuelabel.TextColor3 = library.theme[#names > 0 and "text" or "textdim"]
 	end
 	function dropdown.onresize()
 		local rows = math.clamp(#dropdown.items, 1, dropdownrows)
@@ -1363,6 +1545,14 @@ local function createtyping(parent, box, placeholder)
 	local shown, width, scroll = "", 0, 0
 	local isfocused = false
 
+	local setscrolling = createmarquee(line, function()
+		return width - clip.AbsoluteSize.X
+	end, function(isshown, info)
+		for _, letter in letters do
+			animate(letter.label, info, { TextTransparency = isshown and 0 or 1 })
+		end
+	end)
+
 	local function getx(position)
 		for _, letter in letters do
 			if letter.first >= position then
@@ -1392,7 +1582,9 @@ local function createtyping(parent, box, placeholder)
 		local space = clip.AbsoluteSize.X - 1
 		scroll = isfocused and math.clamp(scroll, math.max(x - space, 0), x) or 0
 		scroll = math.min(scroll, math.max(width - space, 0))
+		setscrolling(false)
 		animate(line, lettertween, { Position = UDim2.fromOffset(-scroll, 0) })
+		setscrolling(not isfocused)
 	end
 
 	local function updatetext()
@@ -1787,7 +1979,7 @@ local function createsection(window, parent, name)
 		Parent = frame,
 	})
 
-	createshine(bar, sectionshinewidth, sectionshineglow)
+	createshine(bar, sectionshinewidth, sectionshineglow, "groupboxes")
 
 	-- only as tall as the line, so it cuts a gap in it while the text overflows above and below
 	local title = createlabel(frame, name, "text")
@@ -2175,7 +2367,7 @@ function library:window(options)
 		Size = UDim2.new(1, 0, 0, accentheight),
 		Parent = surface,
 	})
-	createshine(bar, shinewidth, shineglow)
+	createshine(bar, shinewidth, shineglow, "accent bar")
 
 	-- the second half of the title uses the accent color
 	local firsthalf = options.title or "spectral"
@@ -2189,6 +2381,15 @@ function library:window(options)
 	title.Size = UDim2.fromOffset(0, headerheight)
 	title.Text = string.format('%s<font color="#%s">%s</font>', firsthalf, theme.accent:ToHex(), secondhalf)
 	createtextshine(title, firsthalf .. secondhalf)
+
+	local build = createlabel(surface, "", "textdim")
+	build.Name = "build"
+	build.Position = UDim2.fromOffset(edge, accentheight)
+	build.RichText = true
+	build.Size = UDim2.new(1, -edge * 2, 0, headerheight)
+	build.Text =
+		string.format('build ~ <font color="#%s">%s</font>', theme.accent:ToHex(), options.build or "developer")
+	build.TextXAlignment = Enum.TextXAlignment.Right
 
 	local panel = createlayer(surface, "border", edge, accentheight + headerheight, edge, edge)
 	local background = createlayer(createlayer(panel, "outline", 1), "sidebar", 1)
@@ -2293,7 +2494,16 @@ function library:setshine(isenabled)
 	library.shineenabled = isenabled
 
 	for _, shine in library.shines do
-		shine.Visible = isenabled
+		updateshine(shine)
+	end
+end
+
+-- chooses what has a shine, parts is a list with any of "accent bar", "title" and "groupboxes"
+function library:setshineparts(parts)
+	library.shineparts = table.clone(parts)
+
+	for _, shine in library.shines do
+		updateshine(shine)
 	end
 end
 
