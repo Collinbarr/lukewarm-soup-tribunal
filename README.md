@@ -8,7 +8,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/Collinbarr/lukewarm-s
 local window = getgenv().library:window()
 ```
 
-- `library:window({ title = "spectral", size = Vector2.new(500, 600) })` makes a draggable window and returns `gui`, `frame`, `title` and `content`
+- `library:window({ size = Vector2.new(500, 600) })` makes a draggable window and returns `gui`, `frame` and `content`
 - `window:tab("combat")` adds a tab, its elements go inside `tab.page`. `tab:select()` switches to it
 - `tab:subtab("general")` adds a subtab under a tab, its elements go inside `subtab.page`
 - right control shows or hides the ui, change it with `library.togglekey`

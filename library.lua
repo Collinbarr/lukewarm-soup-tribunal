@@ -38,10 +38,7 @@ local library = {
 }
 
 local boldfont = Font.new("rbxasset://fonts/families/SourceSansPro.json", Enum.FontWeight.Bold)
-local titlefont = Font.new("rbxasset://fonts/families/Montserrat.json", Enum.FontWeight.Bold)
-local titlesize = 16
-local titleheight = 30 -- space between the window border and the inner panel
-local edge = 6 -- space between the window border and the inner panel on the other sides
+local edge = 6 -- space between the window border and the inner panel
 local accentheight = 2
 local areagap = 8 -- space around the tab bar and the content area
 local contentpadding = 8 -- space inside the content area
@@ -50,7 +47,6 @@ local tabtextsize = 16
 local subtabbarheight = 30
 local subtabtextsize = 14
 local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-local shimmertween = TweenInfo.new(2.4, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1)
 
 local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
 
@@ -424,7 +420,7 @@ windowclass.__index = windowclass
 function windowclass:tab(name)
 	if #self.tabs == 0 then
 		-- make room for the bar above the content
-		local top = areagap * 2 + tabbarheight
+		local top = accentheight + areagap * 2 + tabbarheight
 		self.tabbar.Visible = true
 		self.contentarea.Position = UDim2.fromOffset(areagap, top)
 		self.contentarea.Size = UDim2.new(1, -areagap * 2, 1, -top - areagap)
@@ -467,46 +463,19 @@ function library:window(options)
 
 	local surface = createlayer(createlayer(frame, "border", 1), "surface", 1)
 
+	local panelborder = createlayer(surface, "border", edge)
+	local background = createlayer(createlayer(panelborder, "outline", 1), "background", 1)
+
 	create("Frame", {
 		Name = "accent",
 		BackgroundColor3 = library.theme.accent,
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, accentheight),
-		Parent = surface,
+		Parent = background,
 	})
-
-	local title = create("TextLabel", {
-		Name = "title",
-		AutomaticSize = Enum.AutomaticSize.X,
-		BackgroundTransparency = 1,
-		FontFace = titlefont,
-		Position = UDim2.fromOffset(edge + 2, accentheight),
-		Size = UDim2.fromOffset(0, titleheight),
-		Text = options.title or "spectral",
-		TextColor3 = Color3.new(1, 1, 1),
-		TextSize = titlesize,
-		TextStrokeColor3 = library.theme.outline,
-		TextStrokeTransparency = 0.8,
-		Parent = surface,
-	})
-
-	-- sweeps the accent color across the title, both ends of the loop are plain text color
-	local shimmer = create("UIGradient", {
-		Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, library.theme.text),
-			ColorSequenceKeypoint.new(0.5, library.theme.accent),
-			ColorSequenceKeypoint.new(1, library.theme.text),
-		}),
-		Offset = Vector2.new(-1, 0),
-		Parent = title,
-	})
-	tweenservice:Create(shimmer, shimmertween, { Offset = Vector2.new(1, 0) }):Play()
-
-	local panelborder = createlayer(surface, "border", edge, accentheight + titleheight, edge, edge)
-	local background = createlayer(createlayer(panelborder, "outline", 1), "background", 1)
 
 	-- the content area looks sunken: light border, dark outline, darkest fill, then padding inside
-	local contentarea = createlayer(background, "border", areagap)
+	local contentarea = createlayer(background, "border", areagap, areagap + accentheight)
 	local contentwell = createlayer(createlayer(contentarea, "outline", 1), "well", 1)
 	local content = create("Frame", {
 		Name = "content",
@@ -517,7 +486,7 @@ function library:window(options)
 	})
 
 	local tabbar, tabholder = createtabbar(background, tabbarheight)
-	tabbar.Position = UDim2.fromOffset(areagap, areagap)
+	tabbar.Position = UDim2.fromOffset(areagap, areagap + accentheight)
 	tabbar.Size = UDim2.new(1, -areagap * 2, 0, tabbarheight)
 	tabbar.Visible = false
 
@@ -528,7 +497,6 @@ function library:window(options)
 		tabholder = tabholder,
 		contentarea = contentarea,
 		frame = frame,
-		title = title,
 		content = content,
 		unlockbutton = unlockbutton,
 	}, windowclass)
