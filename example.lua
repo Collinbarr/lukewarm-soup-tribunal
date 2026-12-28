@@ -11,7 +11,6 @@ local combat = window:tab("combat")
 local players = window:tab("players")
 local world = window:tab("world")
 local misc = window:tab("misc")
-local extra = window:tab("extra")
 local scripts = window:tab("scripts")
 local configs = window:tab("configs")
 

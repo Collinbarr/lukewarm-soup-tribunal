@@ -43,8 +43,7 @@ local edge = 6 -- space between the window border and the inner panel on the oth
 local accentheight = 2
 local areagap = 8 -- space around the content area
 local contentpadding = 8 -- space inside the content area
-local tabgap = 2 -- space between tabs
-local tabbargap = 12 -- space between the title and the tabs
+local tabtextpadding = 8 -- space on each side of a tab's text
 local tabheight = 22
 local tabtextsize = 14
 local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -247,25 +246,19 @@ end
 local windowclass = {}
 windowclass.__index = windowclass
 
--- fills the space right of the title, split evenly in whole pixels
+-- sizes each tab to its text and packs them against the right side of the title bar
 local function layouttabs(window)
-	local count = #window.tabs
-	if count == 0 then
-		return
+	local width = 0
+
+	for _, tab in window.tabs do
+		local tabwidth = math.ceil(tab.label.TextBounds.X) + tabtextpadding * 2
+		tab.button.Position = UDim2.fromOffset(width, 0)
+		tab.button.Size = UDim2.new(0, tabwidth, 1, 0)
+		width = width + tabwidth
 	end
 
-	local start = edge + 2 + math.ceil(window.title.AbsoluteSize.X) + tabbargap
-	window.tabbar.Position = UDim2.fromOffset(start, accentheight + (titleheight - tabheight) / 2)
-	window.tabbar.Size = UDim2.new(1, -start - edge, 0, tabheight)
-	local width = window.tabbar.AbsoluteSize.X - (count - 1) * tabgap
-
-	for index, tab in window.tabs do
-		local left = math.floor(width * (index - 1) / count)
-		local right = math.floor(width * index / count)
-
-		tab.button.Position = UDim2.fromOffset(left + (index - 1) * tabgap, 0)
-		tab.button.Size = UDim2.new(0, right - left, 1, 0)
-	end
+	window.tabbar.Position = UDim2.new(1, -width, 0, accentheight + (titleheight - tabheight) / 2)
+	window.tabbar.Size = UDim2.fromOffset(width, tabheight)
 end
 
 local function updatetab(tab)
@@ -306,7 +299,6 @@ function windowclass:tab(name)
 			TextSize = tabtextsize,
 			TextStrokeColor3 = library.theme.outline,
 			TextStrokeTransparency = 0.5,
-			TextTruncate = Enum.TextTruncate.AtEnd,
 			Parent = button,
 		}),
 		page = create("Frame", {
@@ -349,6 +341,11 @@ function windowclass:tab(name)
 		self.tabbar.Visible = true
 		tab:select()
 	end
+
+	-- the text changes width once its font has loaded
+	connect(tab.label:GetPropertyChangedSignal("TextBounds"), function()
+		layouttabs(self)
+	end)
 
 	layouttabs(self)
 	return tab
@@ -454,11 +451,6 @@ function library:window(options)
 	library.windows[#library.windows + 1] = window
 
 	makedraggable(window)
-
-	-- the title changes width when its font loads or its text changes
-	connect(title:GetPropertyChangedSignal("AbsoluteSize"), function()
-		layouttabs(window)
-	end)
 
 	gui.Enabled = library.open
 
