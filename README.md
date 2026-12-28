@@ -54,11 +54,15 @@ the default doesn't run the callback. give an option `save = false` to leave it 
 - `section:hotkey({ name, default, mode, callback })` adds a key that turns something on and off, `default` is a key like `Enum.KeyCode.E`. the callback gets if it's active, and so does `hotkey.active`. press it to pick another key, backspace removes the key and escape keeps the old one. right click it to pick the mode: `"hold"`, `"toggle"` or `"always"`. `hotkey:set(key, mode)` changes both
 - `toggle:hotkey({ default, mode })` adds a key to the right of a toggle that turns the toggle on and off
 - `section:label("text")` adds a line of text, `label:set("text")` changes it
-- `section:image({ name, image, height, fit })` shows a picture. `image` is an asset id, a link to a png or jpg, or a path in the workspace folder, `fit` is `"fit"`, `"crop"` or `"stretch"`. `image:set(source)` shows another one. links are downloaded once and kept in `assets/images`
+- `section:image({ name, image, height, fit })` shows a picture. `image` is an asset id, a link to a png or jpg, the name of a picture in the images folder or a path in the workspace folder, `fit` is `"fit"`, `"crop"` or `"stretch"`. `image:set(source)` shows another one. links are downloaded once and kept in `assets/images`
 - `section:graph({ name, values, points, min, max, height, suffix, decimals })` adds a smooth line graph. `graph:add(60)` adds a value on the right and `graph:set(values)` replaces them all. `points` is how many it shows, 60 by default and 250 at most, and without `min` or `max` it fits itself to the values
 - `section:curve({ name, points, minx, maxx, min, max, height, decimals, callback })` adds a smooth curve with points you can drag. press an empty spot to add a point and right click one to remove it, the first and last only move up and down. `points` is a list like `{ { 0, 0 }, { 0.5, 1 }, { 1, 0 } }` and both axes go from 0 to 1 by default. `curve:get(0.25)` returns how high the curve is there, `curve:set(points)` replaces the points and `curve:getpoints()` returns them. the callback gets the curve
 - `window:setshader("aurora", 0.35)` puts a moving shader behind the tabs, pages and preview, the number is how strong it is. `"aurora"`, `"smoke"`, `"plasma"` and `"ripples"` are built in and `"none"` turns it off
 - `window:setbackground("pattern")` shows the pattern, `"none"` is the default and it takes the name of a shader too
+- `window:setimage("cat.png", { opacity = 0.25, blur = 0.3, fit = "crop", parts = { "pages", "groupboxes" } })` puts a picture behind the window, and `library.editor:setimage(...)` behind the script editor. it takes the name of a picture in `SpectralScripts/images`, an asset id or a link to a png or jpg. `window:setimage()` takes it away
+- `opacity` and `blur` go from 0 to 1, `fit` is `"crop"`, `"stretch"` or `"fit"`. `parts` is where it shows, any of `window`, `tabs`, `subtabs`, `pages`, `groupboxes` and `preview`, or `window`, `buttons` and `code` for the editor. the picture is centered on the parts that are picked
+- `library:addimage(source)` downloads an asset id or link to the images folder and returns its name, or false and a reason. it's only downloaded once. `library:getimages()` lists the folder. roblox doesn't give every asset away, for those it saves the 700 by 700 thumbnail
+- the ui settings have all of that too, with lists of the pictures in the folder. configs save which one is picked but not the picture itself
 - `section:shader({ name, shader, height, strength, detail })` shows a shader in a box, `shader:set("smoke")` changes it and `shader:setstrength(0.5)` how strong it is. `detail` is how many pixels wide it's drawn, 56 by default
 - a shader can also be a function: `function(x, y, time) return math.sin(x * 9 + time) end`. it runs for every pixel and returns how much of the accent color shows, from 0 to 1, or a red, green and blue. add it to `library.shaders` to use it by name. they run on the cpu, so keep them short
 - `toggle:settings()` puts three dots on the right of a toggle, they open a popup you add options to like a section: `toggle:settings():toggle({ name = "setting" })`
@@ -112,7 +116,7 @@ extension:section("other", "right"):slider({ name = "amount", min = 0, max = 10 
 
 - the themes `default`, `light`, `chudvision`, `gamesense`, `nixware`, `fatality`, `neverlose`, `onetap`, `aimware` and `primordial` are built in, `library:loadtheme("gamesense")` switches to one
 - `library:setbar({ Color3.new(1, 0, 0), Color3.new(0, 0, 1) })` makes the line on top of windows fade between colors, like the gamesense and fatality themes do. it's saved with themes, and `library:setbar()` goes back to the accent color
-- the first window always has an `extensions` and a `configs` tab at the bottom, scripts don't have to add them. `window:tab("configs")` returns it, and `:subtab("ui settings")` on that is the place for a script's own settings. a section called `shine`, `background` or `mobile` there replaces the built in one
+- the first window always has an `extensions` and a `configs` tab at the bottom, scripts don't have to add them. `window:tab("configs")` returns it, and `:subtab("ui settings")` on that is the place for a script's own settings. a section called `shine`, `background`, `editor background`, `images` or `mobile` there replaces the built in one
 - `subtab:configmenu()` and `subtab:thememenu()` fill another tab with the same menus
 - the share boxes copy a config or theme as text and import one. codes start with `discord.gg/spectralscripts` and an empty line. `library:exportconfig()`, `importconfig(code)`, `exporttheme()` and `importtheme(code)` do it from a script
 - configs have the theme in them too, and the places of the windows
@@ -123,6 +127,7 @@ extension:section("other", "right"):slider({ name = "amount", min = 0, max = 10 
 ```
 SpectralScripts
   assets
+  images
   themes
   games
     just a baseplate

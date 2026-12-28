@@ -211,6 +211,7 @@ local mainfolder = "SpectralScripts"
 local assetfolder = mainfolder .. "/assets"
 local themefolder = mainfolder .. "/themes"
 local gamesfolder = mainfolder .. "/games"
+library.imagefolder = mainfolder .. "/images" -- pictures for backgrounds, put your own in here
 local repourl = "https://raw.githubusercontent.com/Collinbarr/lukewarm-soup-tribunal/main/assets/"
 
 local textsize = 14
@@ -274,7 +275,7 @@ local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirecti
 local lettertween = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 local blinktween = TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true, 0.35)
 
-local folders = { mainfolder, assetfolder, themefolder, gamesfolder }
+local folders = { mainfolder, assetfolder, themefolder, gamesfolder, library.imagefolder }
 
 local gamename = library.games[game.PlaceId]
 local configfolder -- stays nil in games that don't have a folder
@@ -469,6 +470,24 @@ if setfpscap and getfpscap then
 		connect(settings:GetPropertyChangedSignal("FramerateCap"), update)
 		function library.restorefps()
 			setfpscap(oldcap)
+		end
+	end)
+end
+
+-- calls a function when the size of a label's text changes
+-- roblox doesn't tell when that's because the font just loaded, so new ones are checked for a while
+function library.onbounds(label, callback)
+	connect(label:GetPropertyChangedSignal("TextBounds"), callback)
+	task.spawn(function()
+		local bounds = label.TextBounds
+		for _ = 1, 40 do
+			task.wait(0.25)
+			if not label.Parent then
+				return
+			elseif label.TextBounds ~= bounds then
+				bounds = label.TextBounds
+				callback()
+			end
 		end
 	end)
 end
@@ -2838,7 +2857,7 @@ local function createhotkey(section, area, options, link)
 			layouttoggle(toggle)
 		end
 	end
-	connect(keylabel:GetPropertyChangedSignal("TextBounds"), resize)
+	library.onbounds(keylabel, resize)
 
 	local hotkey = setmetatable({
 		window = window,
@@ -3600,7 +3619,7 @@ end
 			updateselection()
 		end
 
-		connect(ruler:GetPropertyChangedSignal("TextBounds"), measure)
+		library.onbounds(ruler, measure)
 		connect(scroll:GetPropertyChangedSignal("AbsoluteSize"), function()
 			code.refresh()
 		end)
@@ -3717,7 +3736,103 @@ do
 		error("only png and jpg links work")
 	end
 
+	local function getending(data)
+		for ending, signature in imagetypes do
+			if string.sub(data, 1, #signature) == signature then
+				return ending
+			end
+		end
+		return nil
+	end
+
+	-- the file of an asset, roblox only gives some of them away, for the rest it's a thumbnail
+	local function downloadasset(id)
+		local isread, data = pcall(game.HttpGet, game, "https://assetdelivery.roblox.com/v1/asset/?id=" .. id)
+		if isread and getending(data) then
+			return data
+		end
+		-- a decal is a small file with the id of its picture
+		local picture = isread and string.match(data, "<url>[^<]-(%d+)</url>")
+		if picture and picture ~= id then
+			return downloadasset(picture)
+		end
+
+		for _ = 1, 5 do
+			local list = httpservice:JSONDecode(
+				game:HttpGet("https://thumbnails.roblox.com/v1/assets?size=700x700&format=Png&assetIds=" .. id)
+			)
+			local thumbnail = list.data and list.data[1]
+			if not thumbnail or thumbnail.state == "Blocked" or thumbnail.state == "Error" then
+				break
+			elseif thumbnail.state == "Completed" then
+				return game:HttpGet(thumbnail.imageUrl)
+			end
+			task.wait(1) -- it's still being made
+		end
+		error("roblox has no picture with that id", 0)
+	end
+
+	-- the names of the pictures in the images folder
+	function library:getimages()
+		local names = {}
+		for _, path in listfiles(library.imagefolder) do
+			local name = string.match(path, "[^/\\]+$")
+			local ending = string.lower(string.match(name, "%.%w+$") or "")
+			if imagetypes[ending] or ending == ".jpeg" then
+				names[#names + 1] = name
+			end
+		end
+		table.sort(names)
+		return names
+	end
+
+	-- downloads an asset id or a link to the images folder, only the first time
+	-- returns the name of the file, or false and a reason
+	function library:addimage(source)
+		source = string.match(tostring(source), "^%s*(.-)%s*$")
+		local id = string.match(source, "^%d+$") or string.match(source, "^rbx%a*://%D*(%d+)")
+		if not id and not string.find(source, "^https?://") then
+			if not string.find(source, "^[%w%-%.]+%.%a+/") then
+				return false, source == "" and "paste an asset id or a link first" or "that isn't an asset id or a link"
+			end
+			source = "https://" .. source
+		end
+
+		local name = id
+		if not id then
+			-- links from different sites can end the same way, names on catbox are always different
+			local file = string.match(string.gsub(source, "[?#].*$", ""), "([^/]+)$") or "image"
+			name = string.sub(string.gsub(string.gsub(file, "%.%w+$", ""), "[^%w_%-]", ""), 1, 32)
+			if not string.find(source, "^https?://files%.catbox%.moe/") then
+				local hash = 5381
+				for index = 1, #source do
+					hash = (hash * 33 + string.byte(source, index)) % 2 ^ 32
+				end
+				name = name .. string.format("-%04x", hash % 2 ^ 16)
+			end
+		end
+		for ending in imagetypes do
+			if isfile(library.imagefolder .. "/" .. name .. ending) then
+				return name .. ending
+			end
+		end
+
+		local isloaded, data = pcall(id and downloadasset or function(url)
+			return game:HttpGet(url)
+		end, id or source)
+		if not isloaded then
+			return false, id and tostring(data) or "could not open that link"
+		end
+		local ending = getending(data)
+		if not ending then
+			return false, "only png and jpg pictures work"
+		end
+		writefile(library.imagefolder .. "/" .. name .. ending, data)
+		return name .. ending
+	end
+
 	-- turns an asset id, link or path in the workspace folder into something an image label can show
+	-- the name of a picture in the images folder works too
 	local function getcontent(source)
 		source = tostring(source)
 		if tonumber(source) then
@@ -3726,6 +3841,8 @@ do
 			return getcustomasset(download(source))
 		elseif string.find(source, "^rbx%a*://") then
 			return source
+		elseif isfile(library.imagefolder .. "/" .. source) then
+			return getcustomasset(library.imagefolder .. "/" .. source)
 		elseif not isfile(source) then
 			error("there is no file called " .. source)
 		end
@@ -4495,14 +4612,380 @@ do
 		window.coverpattern.Visible = isvisible
 	end
 
-	-- puts the window's shader behind a tab bar or preview, also when it's made after the shader was picked
+	local scaletypes = { fit = Enum.ScaleType.Fit, crop = Enum.ScaleType.Crop, stretch = Enum.ScaleType.Stretch }
+	local blursize = 384 -- pictures are at most this big before they're blurred
+	local blurreach = 0.07 -- how far the strongest blur reaches, as a part of the picture
+
+	-- makes a picture smaller by averaging its pixels, 4 floats each with the colors multiplied by the alpha
+	-- the blurring functions pause to keep the game smooth, and return nothing when pause says to stop
+	local function shrink(source, width, height, limit, israw, pause)
+		local scale = math.min(limit / math.max(width, height), 1)
+		local newwidth, newheight = math.max(math.round(width * scale), 1), math.max(math.round(height * scale), 1)
+		local result = buffer.create(newwidth * newheight * 16)
+		for y = 0, newheight - 1 do
+			local top = math.floor(y * height / newheight)
+			local bottom = math.max(math.floor((y + 1) * height / newheight), top + 1) - 1
+			for x = 0, newwidth - 1 do
+				local left = math.floor(x * width / newwidth)
+				local right = math.max(math.floor((x + 1) * width / newwidth), left + 1) - 1
+				local red, green, blue, alpha = 0, 0, 0, 0
+				for row = top, bottom do
+					for column = left, right do
+						local place = row * width + column
+						if israw then
+							local pixel = buffer.readu32(source, place * 4)
+							local solid = bit32.rshift(pixel, 24) / 255
+							red = red + bit32.band(pixel, 255) * solid
+							green = green + bit32.band(bit32.rshift(pixel, 8), 255) * solid
+							blue = blue + bit32.band(bit32.rshift(pixel, 16), 255) * solid
+							alpha = alpha + solid
+						else
+							red = red + buffer.readf32(source, place * 16)
+							green = green + buffer.readf32(source, place * 16 + 4)
+							blue = blue + buffer.readf32(source, place * 16 + 8)
+							alpha = alpha + buffer.readf32(source, place * 16 + 12)
+						end
+					end
+				end
+				local count, place = (bottom - top + 1) * (right - left + 1), (y * newwidth + x) * 16
+				buffer.writef32(result, place, red / count)
+				buffer.writef32(result, place + 4, green / count)
+				buffer.writef32(result, place + 8, blue / count)
+				buffer.writef32(result, place + 12, alpha / count)
+			end
+			if pause() then
+				return nil
+			end
+		end
+		return result, newwidth, newheight
+	end
+
+	-- averages every pixel with the ones beside it on its line, a line is a row or a column
+	local function blurlines(source, result, lines, linestep, length, step, radius, pause)
+		local whole = math.floor(radius)
+		local part, total = radius - whole, radius * 2 + 1
+		local reach = whole + 1
+		local values = table.create(length + reach * 2, 0) -- one line, with its ends repeated on both sides
+		for line = 0, lines - 1 do
+			for channel = 0, 12, 4 do
+				local start = line * linestep + channel
+				for index = 1, length do
+					values[reach + index] = buffer.readf32(source, start + (index - 1) * step)
+				end
+				local first, last = values[reach + 1], values[reach + length]
+				for index = 1, reach do
+					values[index], values[reach + length + index] = first, last
+				end
+
+				local sum = 0
+				for index = 2, reach * 2 do
+					sum = sum + values[index]
+				end
+				for index = 1, length do
+					local before, after = values[index], values[index + reach * 2]
+					buffer.writef32(result, start + (index - 1) * step, (sum + part * (before + after)) / total)
+					sum = sum + after - values[index + 1]
+				end
+			end
+			if pause() then
+				return false
+			end
+		end
+		return true
+	end
+
+	-- returns a blurred copy of a picture as an EditableImage, amount goes from 0 to 1
+	-- cache keeps the small version, so changing the amount is quick
+	local function blurpicture(asset, amount, cache, isstopped)
+		local began = os.clock()
+		local function pause()
+			if os.clock() - began > 0.004 then
+				task.wait()
+				began = os.clock()
+			end
+			return isstopped()
+		end
+
+		if cache.asset ~= asset then
+			local original = assetservice:CreateEditableImageAsync(Content.fromUri(asset))
+			local size = original.Size
+			local raw = original:ReadPixelsBuffer(Vector2.zero, size)
+			original:Destroy()
+			local pixels, width, height = shrink(raw, size.X, size.Y, blursize, true, pause)
+			if not pixels then
+				return nil
+			end
+			cache.asset, cache.pixels, cache.width, cache.height = asset, pixels, width, height
+		end
+
+		-- strong blurs have no details left, so they're made from a smaller picture
+		local reach = amount * blurreach
+		local limit = math.clamp(2 / reach, 48, blursize)
+		local pixels, width, height = shrink(cache.pixels, cache.width, cache.height, limit, false, pause)
+		if not pixels then
+			return nil
+		end
+		local radius = reach * math.max(width, height)
+		local other = buffer.create(buffer.len(pixels))
+		for _ = 1, 3 do -- three times looks like a smooth gaussian blur
+			local isdone = blurlines(pixels, other, height, width * 16, width, 16, radius, pause)
+				and blurlines(other, pixels, width, 16, height, width * 16, radius, pause)
+			if not isdone then
+				return nil
+			end
+		end
+
+		local size = Vector2.new(width, height)
+		local output = buffer.create(width * height * 4)
+		for place = 0, width * height - 1 do
+			local solid = buffer.readf32(pixels, place * 16 + 12)
+			for channel = 0, 2 do
+				local color = solid > 0.0001 and buffer.readf32(pixels, place * 16 + channel * 4) / solid or 0
+				buffer.writeu8(output, place * 4 + channel, math.clamp(math.round(color), 0, 255))
+			end
+			buffer.writeu8(output, place * 4 + 3, math.clamp(math.round(solid * 255), 0, 255))
+		end
+		local image = assetservice:CreateEditableImage({ Size = size })
+		image:WritePixelsBuffer(Vector2.zero, size, output)
+		return image
+	end
+
+	local backgroundclass = {}
+	backgroundclass.__index = backgroundclass
+
+	-- the layers of a window cover each other, so each one gets a piece of the picture
+	-- every piece is as big as the area the picture is in and cut off around its layer, so together they look like one
+	function backgroundclass:add(layer, part, root)
+		local clip = create("Frame", {
+			Name = "background",
+			BackgroundTransparency = 1,
+			ClipsDescendants = true,
+			Size = UDim2.fromScale(1, 1),
+			ZIndex = 0, -- under everything else in there
+			Parent = layer,
+		})
+		local piece = {
+			layer = layer,
+			part = part,
+			root = root,
+			clip = clip,
+			picture = create("ImageLabel", {
+				Name = "picture",
+				BackgroundTransparency = 1,
+				Parent = clip,
+			}),
+		}
+		self.pieces[#self.pieces + 1] = piece
+
+		local function change()
+			self:layoutsoon()
+		end
+		layer:GetPropertyChangedSignal("AbsoluteSize"):Connect(change)
+		layer:GetPropertyChangedSignal("AbsolutePosition"):Connect(change)
+		layer.Destroying:Once(function()
+			table.remove(self.pieces, table.find(self.pieces, piece))
+		end)
+		self:updatepiece(piece)
+		self:layoutsoon()
+		return piece
+	end
+
+	-- once for everything that moved at the same time
+	function backgroundclass:layoutsoon()
+		if self.iswaiting then
+			return
+		end
+		self.iswaiting = true
+		task.defer(function()
+			self.iswaiting = false
+			self:layout()
+		end)
+	end
+
+	-- the picture is as big as all the places it's picked for together
+	function backgroundclass:layout()
+		local areas = {}
+		for _, piece in self.pieces do
+			-- groupboxes scroll, so they use the page they're on
+			local isarea = self.parts[piece.part] or piece.part == "pages" and self.parts.groupboxes
+			if isarea and piece.part ~= "groupboxes" then
+				local first = piece.layer.AbsolutePosition
+				local last = first + piece.layer.AbsoluteSize
+				local area = areas[piece.root]
+				if area then
+					area.first, area.last = area.first:Min(first), area.last:Max(last)
+				else
+					areas[piece.root] = { first = first, last = last }
+				end
+			end
+		end
+
+		for _, piece in self.pieces do
+			local area = areas[piece.root]
+			if area and self.parts[piece.part] then
+				local corner, size = area.first - piece.layer.AbsolutePosition, area.last - area.first
+				if piece.corner ~= corner or piece.size ~= size then
+					piece.corner, piece.size = corner, size
+					piece.picture.Position = UDim2.fromOffset(corner.X, corner.Y)
+					piece.picture.Size = UDim2.fromOffset(size.X, size.Y)
+				end
+			end
+		end
+	end
+
+	function backgroundclass:updatepiece(piece)
+		piece.clip.Visible = self.content ~= nil and self.parts[piece.part] == true
+		piece.picture.ImageContent = self.content or Content.none
+		piece.picture.ScaleType = scaletypes[self.fit]
+		piece.picture.ImageTransparency = piece == self.cover and 1 or 1 - self.opacity
+	end
+
+	function backgroundclass:update()
+		for _, piece in self.pieces do
+			self:updatepiece(piece)
+		end
+		self:layout()
+	end
+
+	windowclass.imageparts = { "window", "tabs", "subtabs", "pages", "groupboxes", "preview" }
+	windowclass.defaultparts = { "window", "tabs", "subtabs", "pages", "preview" }
+
+	-- calls a function with everything in a window a picture can be behind, which part it is and what it's in
+	function windowclass:eachlayer(callback)
+		for _, layer in self.layers do
+			callback(layer, "window", self.frame)
+		end
+		callback(self.tabholder.Parent, "tabs", self.frame)
+		for _, tab in self.tabs do
+			if tab.subtabarea then
+				callback(tab.tabholder.Parent, "subtabs", self.frame)
+			end
+		end
+		callback(self.pageholder.Parent, "pages", self.frame)
+		for body in self.sectionbodies do
+			callback(body, "groupboxes", self.frame)
+		end
+		if self.previewpanel then
+			callback(self.previewpanel.well, "preview", self.previewpanel.frame)
+		end
+	end
+
+	-- puts a picture behind the window, or takes it away without a source
+	-- source is a name from the images folder, an asset id or a link, links are downloaded first
+	-- options are opacity and blur from 0 to 1, fit, which is "crop", "stretch" or "fit", and parts, a list with any
+	-- of window.imageparts. ones that are left out stay how they were. returns false and a reason when it can't
+	function windowclass:setimage(source, options)
+		options = options or {}
+		local background = self.background
+		if not background then
+			if not source then
+				return true
+			end
+			background = setmetatable({
+				pieces = {},
+				parts = {},
+				opacity = 0.25,
+				blur = 0,
+				fit = "crop",
+				cache = {},
+			}, backgroundclass)
+			self.background = background
+			for _, part in self.defaultparts do
+				background.parts[part] = true
+			end
+			self:eachlayer(function(layer, part, root)
+				background:add(layer, part, root)
+			end)
+			if self.cover then
+				background.cover = background:add(self.cover, "pages", self.frame) -- only shows while a page fades in
+			end
+			library.unloadcallbacks[#library.unloadcallbacks + 1] = function()
+				background.request = nil
+				if background.blurred then
+					background.kept:Destroy()
+					background.blurred:Destroy()
+				end
+			end
+		end
+
+		background.opacity = math.clamp(options.opacity or background.opacity, 0, 1)
+		background.blur = math.clamp(options.blur or background.blur, 0, 1)
+		background.fit = scaletypes[options.fit] and options.fit or background.fit
+		if options.parts then
+			table.clear(background.parts)
+			for _, part in options.parts do
+				background.parts[part] = true
+			end
+		end
+		background:update()
+
+		local request = {}
+		background.request = request
+		local function isstopped()
+			return background.request ~= request
+		end
+
+		local asset, reason
+		if source then
+			local name = source
+			if not isfile(library.imagefolder .. "/" .. source) then
+				name, reason = library:addimage(source)
+			end
+			if isstopped() then
+				return false, "it was changed again"
+			end
+			if name then
+				local isloaded, result = pcall(getcustomasset, library.imagefolder .. "/" .. name)
+				asset, reason = isloaded and result or nil, not isloaded and "could not open " .. name or nil
+			end
+		end
+
+		local look = asset and asset .. " " .. background.blur
+		if look ~= background.look then
+			local blurred
+			if asset and background.blur > 0 then
+				local isblurred, result = pcall(blurpicture, asset, background.blur, background.cache, isstopped)
+				if isstopped() then
+					if isblurred and result then
+						result:Destroy()
+					end
+					return false, "it was changed again"
+				end
+				blurred = isblurred and result or nil
+				reason = not isblurred and "could not blur it: " .. tostring(result) or nil
+			end
+			local old, oldkept = background.blurred, background.kept
+			background.look, background.blurred = look, blurred
+			background.kept = blurred and keepdrawn(blurred) or nil
+			background.content = blurred and Content.fromObject(blurred) or asset and Content.fromUri(asset) or nil
+			background:update()
+			if old then
+				oldkept:Destroy()
+				old:Destroy()
+			end
+		end
+		if self.gutter then -- the line numbers of the editor
+			self.gutter.BackgroundTransparency = asset and background.parts.code and 0.5 or 0
+		end
+		return reason == nil, reason
+	end
+
+	-- puts the window's shader and picture behind a tab bar or preview that's made after they were picked
 	function windowclass:addshaderwell(well)
-		local shader = self.shader
-		if shader then
-			shader.wells[#shader.wells + 1] = well
-			shader:addlabel(well)
+		if self.background then
+			local panel = self.previewpanel
+			local ispreview = panel ~= nil and well == panel.well
+			self.background:add(well, ispreview and "preview" or "subtabs", ispreview and panel.frame or self.frame)
+		end
+		if self.shader then
+			self.shader:addwell(well)
 			updatepatterns(self)
 		end
+	end
+
+	function shaderclass:addwell(well)
+		self.wells[#self.wells + 1] = well
+		self:addlabel(well)
 	end
 
 	-- shows or hides the pattern behind the tabs, pages and preview, it's off by default
@@ -4541,13 +5024,13 @@ do
 			end
 			self.shader = shader
 
-			self:addshaderwell(self.tabholder.Parent)
+			shader:addwell(self.tabholder.Parent)
 			if self.previewpanel then
-				self:addshaderwell(self.previewpanel.well)
+				shader:addwell(self.previewpanel.well)
 			end
 			for _, tab in self.tabs do
 				if tab.subtabarea then
-					self:addshaderwell(tab.tabholder.Parent)
+					shader:addwell(tab.tabholder.Parent)
 				end
 			end
 		end
@@ -4662,6 +5145,17 @@ local function createsection(window, parent, name, path)
 		PaddingRight = UDim.new(0, 3),
 		Parent = title,
 	})
+
+	local bodies = window.sectionbodies -- the editor doesn't have this
+	if bodies then
+		bodies[body] = true
+		body.Destroying:Once(function()
+			bodies[body] = nil
+		end)
+		if window.background then
+			window.background:add(body, "groupboxes", window.frame)
+		end
+	end
 
 	return setmetatable({
 		window = window,
@@ -4954,6 +5448,12 @@ local function revealpage(tab)
 		animate(window.shader.coverlabel, pagetween, { ImageTransparency = 1 })
 	end
 
+	local background = window.background
+	if background then
+		background.cover.picture.ImageTransparency = 1 - background.opacity
+		animate(background.cover.picture, pagetween, { ImageTransparency = 1 })
+	end
+
 	tab.page.Position = UDim2.fromOffset(0, slidedistance)
 	animate(tab.page, pagetween, { Position = UDim2.fromOffset(0, 0) })
 end
@@ -4991,7 +5491,7 @@ local function createtablabel(button, name)
 		label.Size = UDim2.new(0, width, 1, 0)
 		setscrolling(space > 0 and width > space)
 	end
-	connect(label:GetPropertyChangedSignal("TextBounds"), layout)
+	library.onbounds(label, layout)
 	connect(clip:GetPropertyChangedSignal("AbsoluteSize"), layout)
 	layout()
 	return label
@@ -5053,7 +5553,7 @@ local function createtab(owner, name, window, pageparent, isbottom, theme)
 	end
 
 	if owner.ishorizontal then
-		connect(tab.label:GetPropertyChangedSignal("TextBounds"), function()
+		library.onbounds(tab.label, function()
 			layouttabs(owner)
 		end)
 	end
@@ -5127,6 +5627,33 @@ do
 		tab.scroll.CanvasSize = UDim2.fromOffset(0, isstacked and top - sectiongap + contentpadding or 0)
 	end
 
+	-- the scroll bar of a column only shows while the mouse is over it, or all the time on phones
+	-- while the mouse is held down nothing changes, so a bar that's being dragged stays
+	local bars = {} -- the window of each scroll
+	local shownbars = {}
+	local function updatebars(position)
+		if library.ismobile or userinputservice:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+			return
+		end
+		for scroll, window in bars do
+			local ishovered = isinside(scroll, position)
+				and isshown(scroll, window.frame)
+				and not ispanelover(window, position)
+			if ishovered ~= (shownbars[scroll] == true) then
+				shownbars[scroll] = ishovered or nil
+				animate(scroll, hovertween, { ScrollBarImageTransparency = ishovered and 0 or 1 })
+			end
+		end
+	end
+	for _, signal in { userinputservice.InputChanged, userinputservice.InputEnded } do
+		connect(signal, function(input)
+			local kind = input.UserInputType
+			if kind == Enum.UserInputType.MouseMovement or kind == Enum.UserInputType.MouseButton1 then
+				updatebars(input.Position)
+			end
+		end)
+	end
+
 	local function createscroll(tab, name, parent, layout)
 		local scroll = create("ScrollingFrame", {
 			Name = name,
@@ -5136,12 +5663,17 @@ do
 			BottomImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
 			CanvasSize = UDim2.new(),
 			ScrollBarImageColor3 = "accent",
+			ScrollBarImageTransparency = library.ismobile and 0 or 1,
 			ScrollBarThickness = 2,
 			ScrollingDirection = Enum.ScrollingDirection.Y,
 			TopImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
 			Parent = parent,
 		})
 		library.scrolls[#library.scrolls + 1] = scroll
+		bars[scroll] = tab.window
+		scroll.Destroying:Once(function()
+			bars[scroll], shownbars[scroll] = nil, nil
+		end)
 		connect(scroll:GetPropertyChangedSignal("AbsoluteSize"), layout)
 		connect(scroll:GetPropertyChangedSignal("CanvasPosition"), function()
 			closepopup(tab.window) -- what it belongs to is moving away
@@ -5687,7 +6219,7 @@ do
 			parts[#parts + 1] = part
 			partsbyname[name] = part
 
-			connect(part.label:GetPropertyChangedSignal("TextBounds"), function()
+			library.onbounds(part.label, function()
 				local width = math.ceil(part.label.TextBounds.X)
 				if width > part.width then
 					part.width = width
@@ -5846,7 +6378,7 @@ do
 			rows[hotkey] = row
 
 			for _, label in { row.name, value } do
-				connect(label:GetPropertyChangedSignal("TextBounds"), function()
+				library.onbounds(label, function()
 					overlay.update()
 				end)
 			end
@@ -6356,6 +6888,8 @@ function library:window(options)
 		content = content,
 		pagearea = pagearea,
 		pageholder = pageholder,
+		layers = { surface, background, contentarea },
+		sectionbodies = {},
 		cover = cover,
 		coverpattern = coverpattern,
 		unlockbutton = unlockbutton,
@@ -6369,7 +6903,7 @@ function library:window(options)
 			tabarea.Position = UDim2.fromOffset(left, accentheight + 2)
 			tabarea.Size = UDim2.new(1, -left - edge, 0, header - 4)
 		end
-		connect(title:GetPropertyChangedSignal("TextBounds"), layout)
+		library.onbounds(title, layout)
 		layout()
 	else
 		tabarea.Position = UDim2.fromOffset(contentpadding, contentpadding)
@@ -6973,9 +7507,61 @@ do
 	-- fills the ui settings subtab with what a script didn't add itself
 	local function addsettings(window, tab)
 		local names, defaults = table.clone(tab.sectionnames or {}), {}
-		local function add(name)
-			defaults[name] = tab:section(name, "left")
+		local function add(name, side)
+			defaults[name] = tab:section(name, side or "left")
 			return defaults[name]
+		end
+
+		-- a list of the images folder with how it looks, for the window or the editor
+		local pickers = {}
+		local function getitems()
+			return { "none", table.unpack(library:getimages()) }
+		end
+		local function addpicture(section, target)
+			local picture, parts, opacity, blur, fit
+			local function update()
+				local name = picture.value ~= "none" and picture.value or nil
+				local isset, reason = target:setimage(name, {
+					opacity = opacity.value / 100,
+					blur = blur.value / 100,
+					fit = fit.value,
+					parts = parts.value,
+				})
+				if not isset and reason ~= "it was changed again" then
+					library:notify({ title = "background", text = reason })
+				end
+			end
+			picture = section:dropdown({ name = "picture", items = getitems(), default = "none", callback = update })
+			parts = section:dropdown({
+				name = "picture shows on",
+				items = target.imageparts,
+				default = target.defaultparts,
+				multi = true,
+				callback = update,
+			})
+			opacity = section:slider({
+				name = "opacity",
+				min = 5,
+				max = 100,
+				default = 25,
+				suffix = "%",
+				callback = update,
+			})
+			blur = section:slider({
+				name = "blur",
+				min = 0,
+				max = 100,
+				default = 0,
+				suffix = "%",
+				callback = update,
+			})
+			fit = section:dropdown({
+				name = "fit",
+				items = { "crop", "stretch", "fit" },
+				default = "crop",
+				callback = update,
+			})
+			pickers[#pickers + 1] = picture
 		end
 
 		if not names.shine then
@@ -7000,7 +7586,8 @@ do
 		if not names.background then
 			local styles = { "none", "pattern" }
 			table.move(library.shadernames, 1, #library.shadernames, 3, styles)
-			add("background"):dropdown({
+			local background = add("background")
+			background:dropdown({
 				name = "style",
 				items = styles,
 				default = library.patternenabled and "pattern" or "none",
@@ -7008,6 +7595,40 @@ do
 					window:setbackground(style or "none")
 				end,
 			})
+			addpicture(background, window)
+		end
+		if not names["editor background"] and library.editor then
+			addpicture(add("editor background", "right"), library.editor)
+		end
+		if not names.images then
+			local images = add("images", "right")
+			local field = images:textfield({ name = "add a picture", placeholder = "asset id or link", save = false })
+			local status
+			local function refresh()
+				local items = getitems()
+				for _, picker in pickers do
+					picker:setitems(items)
+				end
+			end
+			images:button({
+				name = "add",
+				callback = function()
+					status:set("downloading")
+					local name, reason = library:addimage(field.box.Text)
+					if name then
+						field:set("")
+						refresh()
+					end
+					status:set(name and "added " .. name or reason)
+				end,
+			}, {
+				name = "refresh",
+				callback = function()
+					refresh()
+					status:set("found " .. #library:getimages() .. " pictures")
+				end,
+			})
+			status = images:label("png or jpg, like a catbox link")
 		end
 		if not names.mobile then
 			add("mobile"):toggle({
@@ -7598,8 +8219,19 @@ other:button({
 			return extensionfolder and getnames(extensionfolder, "lua") or {}
 		end
 
-		local editorclass = {}
+		local editorclass = {
+			setimage = windowclass.setimage,
+			imageparts = { "window", "buttons", "code" },
+			defaultparts = { "window", "buttons", "code" },
+		}
 		editorclass.__index = editorclass
+
+		function editorclass:eachlayer(callback)
+			for index, part in self.imageparts do
+				callback(self.layers[index], part, self.frame)
+			end
+		end
+
 		local mineditor, maxeditor = Vector2.new(260, 200), Vector2.new(1200, 900)
 
 		function editorclass:place(x, y)
@@ -7704,6 +8336,7 @@ other:button({
 			})
 			editor.section = createsection(editor, holder, "", "extensions/editor")
 			editor.section.save = false
+			editor.layers = { surface, editor.section.body }
 
 			makedraggable(editor)
 			makeresizable(editor)
@@ -7815,8 +8448,7 @@ other:button({
 				isreading = false
 			end
 
-			controls.title =
-				look:textfield({ name = "title", placeholder = defaulttitle, callback = change("title") })
+			controls.title = look:textfield({ name = "title", placeholder = defaulttitle, callback = change("title") })
 			controls.effect = look:dropdown({
 				name = "effect",
 				items = library.effectnames,
@@ -7985,6 +8617,8 @@ other:button({
 			})
 			editorstatus = script:label("run tries it without saving")
 			code = script:code({ name = "lua", default = newscript, fill = true, callback = readstyle })
+			local codearea = code.box.Parent.Parent
+			editor.layers[3], editor.gutter = codearea, codearea.lines
 			savedcode = code.value
 
 			style:add(previewlabel, function()
