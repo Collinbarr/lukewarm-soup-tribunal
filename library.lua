@@ -32,10 +32,6 @@ local library = {
 		accent = Color3.fromRGB(142, 148, 235), -- periwinkle
 		text = Color3.fromRGB(226, 227, 230),
 		textdim = Color3.fromRGB(132, 134, 139),
-		tablight = Color3.fromRGB(42, 43, 46),
-		tabdark = Color3.fromRGB(25, 26, 28),
-		selectedlight = Color3.fromRGB(66, 67, 73),
-		selecteddark = Color3.fromRGB(38, 39, 42),
 	},
 }
 
@@ -274,10 +270,15 @@ end
 
 local function updatetab(tab)
 	local isselected = tab.window.selected == tab
-	local color = (isselected or tab.hovered) and library.theme.text or library.theme.textdim
+	local color = library.theme.textdim
+
+	if isselected then
+		color = library.theme.accent
+	elseif tab.hovered then
+		color = library.theme.text
+	end
 
 	tab.page.Visible = isselected
-	tab.gradient.Color = isselected and tab.selectedcolor or tab.normalcolor
 	tweenservice:Create(tab.label, hovertween, { TextColor3 = color }):Play()
 end
 
@@ -287,27 +288,13 @@ function windowclass:tab(name)
 	local button = create("Frame", {
 		Name = name,
 		Active = true,
-		BackgroundColor3 = library.theme.border,
-		BorderSizePixel = 0,
+		BackgroundTransparency = 1,
 		Parent = self.tabbar,
 	})
-	local fill = createlayer(button, "tabdark", 1)
-	fill.BackgroundColor3 = Color3.new(1, 1, 1) -- the gradient supplies the color
-
-	local theme = library.theme
-	local normalcolor = ColorSequence.new(theme.tablight, theme.tabdark)
-
 	local tab = {
 		window = self,
 		name = name,
 		button = button,
-		normalcolor = normalcolor,
-		selectedcolor = ColorSequence.new(theme.selectedlight, theme.selecteddark),
-		gradient = create("UIGradient", {
-			Color = normalcolor,
-			Rotation = 90,
-			Parent = fill,
-		}),
 		hovered = false,
 		label = create("TextLabel", {
 			Name = "label",
@@ -320,7 +307,7 @@ function windowclass:tab(name)
 			TextStrokeColor3 = library.theme.outline,
 			TextStrokeTransparency = 0.5,
 			TextTruncate = Enum.TextTruncate.AtEnd,
-			Parent = fill,
+			Parent = button,
 		}),
 		page = create("Frame", {
 			Name = name,
