@@ -787,6 +787,7 @@ local function closepopup(window)
 	tween.Completed:Once(function(state)
 		if state == Enum.PlaybackState.Completed then
 			popup.clip.Visible = false
+			popup.clip.Parent = popup.window.storage
 		end
 	end)
 end
@@ -826,6 +827,7 @@ end
 local function openpopup(popup)
 	closepopup(popup.window)
 	popup.window.popup = popup
+	popup.clip.Parent = popup.window.frame
 	popup.clip.Visible = true
 	updatepopup(popup)
 	layoutpopup(popup)
@@ -843,7 +845,7 @@ local function createemptypopup(window, button, height, update)
 		Size = UDim2.fromOffset(popupwidth, 0),
 		Visible = false,
 		ZIndex = 20,
-		Parent = window.frame,
+		Parent = window.storage,
 	})
 	createlayer(createlayer(clip, "border", 1), "section", 1)
 
@@ -2912,6 +2914,7 @@ local function updatetab(tab)
 	local isselected = tab.owner.selected == tab
 
 	tab.page.Visible = isselected
+	tab.page.Parent = isselected and tab.pageparent or tab.window.storage
 	if tab.subtabarea then
 		tab.subtabarea.Visible = isselected
 	end
@@ -3021,8 +3024,9 @@ local function createtab(owner, name, window, pageparent, isbottom)
 			BackgroundTransparency = 1,
 			Size = UDim2.fromScale(1, 1),
 			Visible = false,
-			Parent = pageparent,
+			Parent = window.storage,
 		}),
+		pageparent = pageparent,
 	}, tabclass)
 
 	tab.label = createlabel(button, name, "textdim")
@@ -3741,9 +3745,19 @@ function library:window(options)
 	local coverpattern = createpattern(cover) -- keeps the pattern visible while the cover fades
 	coverpattern.ImageTransparency = 1
 
+	-- pages and popups that aren't shown wait in here. everything inside the window is placed again
+	-- each time it moves, even hidden things, so keeping them out of it makes dragging smooth
+	local storage = create("Frame", {
+		Name = "storage",
+		Size = UDim2.fromOffset(pageholder.AbsoluteSize.X, pageholder.AbsoluteSize.Y),
+		Visible = false,
+		Parent = creategui(windoworder),
+	})
+
 	local window = setmetatable({
 		gui = gui,
 		frame = frame,
+		storage = storage,
 		title = title,
 		tabs = {},
 		pressables = {},
