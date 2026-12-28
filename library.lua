@@ -94,6 +94,7 @@ local library = {
 	-- what each game's folder is called, by place id
 	games = {
 		[123974602339071] = "just a baseplate",
+		[72920620366355] = "operation one",
 	},
 }
 
