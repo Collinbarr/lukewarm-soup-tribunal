@@ -45,10 +45,9 @@ local edge = 6 -- space between the window border and the inner panel on the oth
 local accentheight = 2
 local areagap = 8 -- space around the tab bar and the content area
 local contentpadding = 8 -- space inside the content area
-local tabtextpadding = 8 -- space on each side of a subtab's text
 local tabbarheight = 44
 local tabtextsize = 16
-local subtabbarheight = 26
+local subtabbarheight = 30
 local subtabtextsize = 14
 local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local shimmertween = TweenInfo.new(2.4, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1)
@@ -272,11 +271,11 @@ local tabclass = {}
 tabclass.__index = tabclass
 
 -- splits the bar evenly in whole pixels, with a 1px line showing between tabs
-local function layouttabs(window)
-	local count = #window.tabs
-	local width = window.tabholder.AbsoluteSize.X - (count - 1)
+local function layouttabs(owner)
+	local count = #owner.tabs
+	local width = owner.tabholder.AbsoluteSize.X - (count - 1)
 
-	for index, tab in window.tabs do
+	for index, tab in owner.tabs do
 		local left = math.floor(width * (index - 1) / count)
 		local right = math.floor(width * index / count)
 
@@ -285,27 +284,13 @@ local function layouttabs(window)
 	end
 end
 
--- lines subtabs up from left to right, each as wide as its text
-local function layoutsubtabs(parenttab)
-	local left = 0
-
-	for _, tab in parenttab.tabs do
-		local width = math.ceil(tab.label.TextBounds.X) + tabtextpadding * 2 + 1
-		tab.button.Position = UDim2.fromOffset(left, 0)
-		tab.button.Size = UDim2.new(0, width, 1, -1)
-		left = left + width
-	end
-end
-
 local function updatetab(tab)
 	local isselected = tab.owner.selected == tab
 	local isbright = isselected or tab.hovered
 	local color = isbright and library.theme.text or library.theme.textdim
 
-	-- main tabs fade from light to dark, the selected one is flipped
-	if tab.gradient then
-		tab.gradient.Rotation = isselected and 270 or 90
-	end
+	-- tabs fade from light to dark, the selected one is flipped
+	tab.gradient.Rotation = isselected and 270 or 90
 
 	tab.page.Visible = isselected
 	if tab.subtabbar then
@@ -315,14 +300,35 @@ local function updatetab(tab)
 	tweenservice:Create(tab.label, hovertween, { TextColor3 = color }):Play()
 end
 
+-- a bordered bar for tabs to sit in, returns the bar and the frame that holds the tabs
+local function createtabbar(parent, height)
+	local bar = create("Frame", {
+		Name = "tabbar",
+		BackgroundColor3 = library.theme.outline,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, height),
+		Parent = parent,
+	})
+	local holder = create("Frame", {
+		Name = "tabs",
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(1, 1),
+		Size = UDim2.new(1, -2, 1, -2),
+		Parent = createlayer(bar, "border", 1),
+	})
+
+	return bar, holder
+end
+
 -- owner is the window for main tabs and the parent tab for subtabs
-local function createtab(owner, name, textsize, bar, pageparent, layout)
+local function createtab(owner, name, textsize, pageparent)
 	-- plain frames instead of buttons, because buttons switch the cursor to a hand
 	local button = create("Frame", {
 		Name = name,
 		Active = true,
-		BackgroundTransparency = 1,
-		Parent = bar,
+		BackgroundColor3 = Color3.new(1, 1, 1), -- the gradient supplies the color
+		BorderSizePixel = 0,
+		Parent = owner.tabholder,
 	})
 
 	local tab = setmetatable({
@@ -331,6 +337,11 @@ local function createtab(owner, name, textsize, bar, pageparent, layout)
 		tabs = {},
 		button = button,
 		hovered = false,
+		gradient = create("UIGradient", {
+			Color = ColorSequence.new(library.theme.tablight, library.theme.tabdark),
+			Rotation = 90,
+			Parent = button,
+		}),
 		label = create("TextLabel", {
 			Name = "label",
 			BackgroundTransparency = 1,
@@ -369,16 +380,11 @@ local function createtab(owner, name, textsize, bar, pageparent, layout)
 		end
 	end)
 
-	-- the text changes width once its font has loaded
-	connect(tab.label:GetPropertyChangedSignal("TextBounds"), function()
-		layout(owner)
-	end)
-
 	if #owner.tabs == 1 then
 		tab:select()
 	end
 
-	layout(owner)
+	layouttabs(owner)
 	return tab
 end
 
@@ -399,38 +405,16 @@ function tabclass:subtab(name)
 	end
 
 	if not self.subtabbar then
-		self.subtabbar = create("Frame", {
-			Name = "subtabbar",
-			BackgroundColor3 = library.theme.surface,
-			BorderSizePixel = 0,
-			Size = UDim2.new(1, 0, 0, subtabbarheight),
-			Visible = self.window.selected == self,
-			Parent = self.window.contentwell,
-		})
-		create("Frame", {
-			Name = "line",
-			BackgroundColor3 = library.theme.border,
-			BorderSizePixel = 0,
-			Position = UDim2.new(0, 0, 1, -1),
-			Size = UDim2.new(1, 0, 0, 1),
-			Parent = self.subtabbar,
-		})
+		self.subtabbar, self.tabholder = createtabbar(self.window.content, subtabbarheight)
+		self.subtabbar.Visible = self.window.selected == self
 
 		-- make room for the bar above the page
-		self.page.Position = UDim2.fromOffset(0, subtabbarheight)
-		self.page.Size = UDim2.new(1, 0, 1, -subtabbarheight)
+		local top = subtabbarheight + areagap
+		self.page.Position = UDim2.fromOffset(0, top)
+		self.page.Size = UDim2.new(1, 0, 1, -top)
 	end
 
-	local subtab = createtab(self, name, subtabtextsize, self.subtabbar, self.page, layoutsubtabs)
-	create("Frame", {
-		Name = "separator",
-		BackgroundColor3 = library.theme.border,
-		BorderSizePixel = 0,
-		Position = UDim2.new(1, -1, 0, 0),
-		Size = UDim2.new(0, 1, 1, 0),
-		Parent = subtab.button,
-	})
-	return subtab
+	return createtab(self, name, subtabtextsize, self.page)
 end
 
 local windowclass = {}
@@ -446,17 +430,8 @@ function windowclass:tab(name)
 		self.contentarea.Size = UDim2.new(1, -areagap * 2, 1, -top - areagap)
 	end
 
-	local tab = createtab(self, name, tabtextsize, self.tabholder, self.content, layouttabs)
+	local tab = createtab(self, name, tabtextsize, self.content)
 	tab.window = self
-	tab.button.BackgroundColor3 = Color3.new(1, 1, 1) -- the gradient supplies the color
-	tab.button.BackgroundTransparency = 0
-	tab.button.BorderSizePixel = 0
-	tab.gradient = create("UIGradient", {
-		Color = ColorSequence.new(library.theme.tablight, library.theme.tabdark),
-		Rotation = 90,
-		Parent = tab.button,
-	})
-	updatetab(tab)
 	return tab
 end
 
@@ -541,22 +516,10 @@ function library:window(options)
 		Parent = contentwell,
 	})
 
-	local tabbar = create("Frame", {
-		Name = "tabbar",
-		BackgroundColor3 = library.theme.outline,
-		BorderSizePixel = 0,
-		Position = UDim2.fromOffset(areagap, areagap),
-		Size = UDim2.new(1, -areagap * 2, 0, tabbarheight),
-		Visible = false,
-		Parent = background,
-	})
-	local tabholder = create("Frame", {
-		Name = "tabs",
-		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(1, 1),
-		Size = UDim2.new(1, -2, 1, -2),
-		Parent = createlayer(tabbar, "border", 1),
-	})
+	local tabbar, tabholder = createtabbar(background, tabbarheight)
+	tabbar.Position = UDim2.fromOffset(areagap, areagap)
+	tabbar.Size = UDim2.new(1, -areagap * 2, 0, tabbarheight)
+	tabbar.Visible = false
 
 	local window = setmetatable({
 		gui = gui,
@@ -564,7 +527,6 @@ function library:window(options)
 		tabbar = tabbar,
 		tabholder = tabholder,
 		contentarea = contentarea,
-		contentwell = contentwell,
 		frame = frame,
 		title = title,
 		content = content,
