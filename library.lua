@@ -76,6 +76,8 @@ local buttongap = 4 -- space between buttons, and between rows of them
 local maxbuttons = 3 -- how many fit in one row
 local fieldheight = 20 -- dropdowns and text fields
 local fieldgap = 4 -- space under a field
+local letterdrop = 6 -- how far typed letters rise and deleted ones fall
+local caretheight = 12
 local fieldpadding = 5 -- space beside the text in a field or list
 local listrows = 4 -- how many items a list shows before it scrolls
 local dropdownrows = 6
@@ -103,6 +105,8 @@ local slidedistance = 8 -- how far pages and windows move while they fade in
 local filltween = TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 local slidertween = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local lettertween = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local blinktween = TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true, 0.35)
 
 for _, folder in { "SpectralScripts", assetfolder } do
 	if not isfolder(folder) then
@@ -438,6 +442,8 @@ end
 local function createtabarea(owner, parent)
 	local theme = library.theme
 	local area, well = createwell(parent, "tabarea")
+
+	createpattern(well)
 
 	owner.tabholder = createlayer(well, "well", wellpadding)
 	owner.tabholder.Name = "tabs"
@@ -1094,8 +1100,8 @@ function sectionclass:slider(options)
 	return slider
 end
 
--- a name with a bordered box under it
-local function createfield(section, name, height)
+-- a name with an empty box under it
+local function createfieldframe(section, name, height)
 	local row = createrow(section, name, rowheight + height + fieldgap)
 	local label = createlabel(row, name, "textdim")
 	label.Position = UDim2.fromOffset(0, -1)
@@ -1110,6 +1116,12 @@ local function createfield(section, name, height)
 		Size = UDim2.new(1, 0, 0, height),
 		Parent = row,
 	})
+	return frame, label
+end
+
+-- a name with a bordered box under it
+local function createfield(section, name, height)
+	local frame, label = createfieldframe(section, name, height)
 	local border = createlayer(frame, "border", 1)
 	local surface = createlayer(border, "surface", 1)
 
@@ -1212,24 +1224,28 @@ function sectionclass:dropdown(options)
 	valuelabel.Size = UDim2.new(1, -fieldpadding * 2 - 10, 1, 0)
 	valuelabel.TextTruncate = Enum.TextTruncate.AtEnd
 
-	-- a small triangle made of lines that get shorter, so it's always sharp
-	local arrow = {}
-	for line = 1, 4 do
-		arrow[line] = create("Frame", {
-			Name = "arrow",
+	-- a plus that turns into a minus while the dropdown is open
+	local function createline(width, height)
+		return create("Frame", {
+			Name = "line",
+			AnchorPoint = Vector2.new(0.5, 0.5),
 			BackgroundColor3 = library.theme.textdim,
 			BorderSizePixel = 0,
-			Position = UDim2.new(1, line - 13, 0, 5 + line),
-			Size = UDim2.fromOffset(9 - line * 2, 1),
+			Position = UDim2.new(1, -9.5, 0, 8.5),
+			Size = UDim2.fromOffset(width, height),
 			Parent = surface,
 		})
 	end
+	local minus, plus = createline(7, 1), createline(1, 7)
 
 	local popup = createpopup(window, frame, 0, function(islit, isopen)
 		light(islit)
-		for _, line in arrow do
-			line.BackgroundColor3 = library.theme[isopen and "accent" or islit and "text" or "textdim"]
-		end
+		local color = library.theme[isopen and "accent" or islit and "text" or "textdim"]
+		animate(minus, hovertween, { BackgroundColor3 = color })
+		animate(plus, slidetween, {
+			BackgroundColor3 = color,
+			Size = UDim2.fromOffset(1, isopen and 0 or 7),
+		})
 	end)
 	popup.isdropdown = true
 
@@ -1269,28 +1285,232 @@ function sectionclass:dropdown(options)
 	return dropdown
 end
 
+-- draws a text box's text letter by letter, so typed letters rise in, deleted ones fall out
+-- and the caret glides, returns a function that fades the caret in or out
+local function createtyping(parent, box, placeholder)
+	local clip = create("Frame", {
+		Name = "typing",
+		BackgroundTransparency = 1,
+		ClipsDescendants = true,
+		-- 2px more than in a dropdown, which has a border
+		Position = UDim2.fromOffset(fieldpadding + 2, 0),
+		Size = UDim2.new(1, -fieldpadding * 2 - 4, 1, -1),
+		Parent = parent,
+	})
+	-- the real text box only takes the input, it's below the visible part
+	box.Position = UDim2.fromScale(0, 2)
+	box.Parent = clip
+
+	local hint = createlabel(clip, placeholder, "textdim")
+	hint.Name = "placeholder"
+	hint.Position = UDim2.fromOffset(0, -1)
+	hint.TextTruncate = Enum.TextTruncate.AtEnd
+
+	-- everything that moves when the text is too long to fit
+	local line = create("Frame", {
+		Name = "line",
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+		Parent = clip,
+	})
+	local selection = create("Frame", {
+		Name = "selection",
+		AnchorPoint = Vector2.new(0, 0.5),
+		BackgroundColor3 = library.theme.accent,
+		BackgroundTransparency = 0.65,
+		BorderSizePixel = 0,
+		Position = UDim2.fromScale(0, 0.5),
+		Size = UDim2.fromOffset(0, caretheight + 2),
+		Parent = line,
+	})
+	local caret = create("Frame", {
+		Name = "caret",
+		BackgroundColor3 = library.theme.accent,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.new(0, 0, 0.5, -caretheight / 2),
+		Size = UDim2.fromOffset(1, caretheight),
+		ZIndex = 3,
+		Parent = line,
+	})
+
+	local function createletter(name, text)
+		return create("TextLabel", {
+			Name = name,
+			BackgroundTransparency = 1,
+			FontFace = library.font,
+			Size = UDim2.fromScale(1, 1),
+			Text = text,
+			TextColor3 = library.theme.text,
+			TextSize = textsize,
+			TextTransparency = 1,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ZIndex = 2,
+			Parent = line,
+		})
+	end
+
+	-- the bar at the end is there because spaces at the end of a text aren't measured
+	local ruler = createletter("ruler", "|")
+	local function measure(text)
+		ruler.Text = "|"
+		local barwidth = ruler.TextBounds.X
+		ruler.Text = text .. "|"
+		return ruler.TextBounds.X - barwidth
+	end
+
+	local letters = {} -- text, label, x and first, the position of its first byte
+	local shown, width, scroll = "", 0, 0
+	local isfocused = false
+
+	local function getx(position)
+		for _, letter in letters do
+			if letter.first >= position then
+				return letter.x
+			end
+		end
+		return width
+	end
+
+	local function updatecaret()
+		local position = box.CursorPosition
+		local x = position > 0 and getx(position) or width
+		local start = box.SelectionStart
+		local startx = isfocused and start > 0 and position > 0 and getx(start) or x
+
+		animate(caret, lettertween, { Position = UDim2.new(0, x, 0.5, -caretheight / 2) })
+		selection.Position = UDim2.new(0, math.min(x, startx), 0.5, 0)
+		selection.Size = UDim2.fromOffset(math.abs(x - startx), caretheight + 2)
+
+		-- solid while typing, it only blinks after a moment
+		if isfocused then
+			caret.BackgroundTransparency = 0
+			animate(caret, blinktween, { BackgroundTransparency = 1 })
+		end
+
+		-- keeps the caret in view, and shows the start again when typing ends
+		local space = clip.AbsoluteSize.X - 1
+		scroll = isfocused and math.clamp(scroll, math.max(x - space, 0), x) or 0
+		scroll = math.min(scroll, math.max(width - space, 0))
+		animate(line, lettertween, { Position = UDim2.fromOffset(-scroll, 0) })
+	end
+
+	local function updatetext()
+		local text = box.Text
+		if text == shown then
+			return
+		end
+		shown = text
+
+		local new = {}
+		for first, last in utf8.graphemes(text) do
+			new[#new + 1] = { text = string.sub(text, first, last), first = first }
+		end
+
+		-- letters before and after the change keep their labels
+		local before, after = 0, 0
+		local limit = math.min(#letters, #new)
+		while before < limit and letters[before + 1].text == new[before + 1].text do
+			before = before + 1
+		end
+		while after < limit - before and letters[#letters - after].text == new[#new - after].text do
+			after = after + 1
+		end
+
+		for index = before + 1, #letters - after do
+			local label = letters[index].label
+			local tween = animate(label, lettertween, {
+				Position = UDim2.fromOffset(letters[index].x, letterdrop - 1),
+				TextTransparency = 1,
+			})
+			tween.Completed:Once(function()
+				label:Destroy()
+			end)
+		end
+
+		for index, letter in new do
+			local old = nil
+			if index <= before then
+				old = letters[index]
+			elseif index > #new - after then
+				old = letters[#letters - (#new - index)]
+			end
+
+			letter.x = index <= before and old.x or measure(string.sub(text, 1, letter.first - 1))
+			letter.label = old and old.label
+			if not old then
+				letter.label = createletter("letter", letter.text)
+				letter.label.Position = UDim2.fromOffset(letter.x, letterdrop - 1)
+			end
+			if index > before then
+				animate(letter.label, lettertween, {
+					Position = UDim2.fromOffset(letter.x, -1),
+					TextTransparency = 0,
+				})
+			end
+		end
+
+		letters = new
+		width = measure(text)
+		animate(hint, lettertween, {
+			Position = UDim2.fromOffset(text == "" and 0 or letterdrop, -1),
+			TextTransparency = text == "" and 0 or 1,
+		})
+		animate(hint.UIStroke, lettertween, { Transparency = text == "" and 0.2 or 1 })
+		updatecaret()
+	end
+
+	connect(box:GetPropertyChangedSignal("Text"), updatetext)
+	connect(box:GetPropertyChangedSignal("CursorPosition"), updatecaret)
+	connect(box:GetPropertyChangedSignal("SelectionStart"), updatecaret)
+
+	return function(focused)
+		isfocused = focused
+		updatecaret()
+		if not focused then
+			animate(caret, hovertween, { BackgroundTransparency = 1 })
+		end
+	end
+end
+
 -- a box to type in, options are name, default, placeholder and callback
 -- the callback runs when typing ends, with enter or by clicking somewhere else
 function sectionclass:textfield(options)
-	local frame, surface, light = createfield(self, options.name, fieldheight)
-	addshade(surface)
+	local frame, label = createfieldframe(self, options.name, fieldheight)
+	frame.BackgroundColor3 = library.theme.surface
+	addshade(frame)
 
 	local box = create("TextBox", {
 		Name = "text",
 		BackgroundTransparency = 1,
 		ClearTextOnFocus = false,
-		ClipsDescendants = true,
 		FontFace = library.font,
-		PlaceholderColor3 = library.theme.textdim,
-		PlaceholderText = options.placeholder or "",
-		Position = UDim2.fromOffset(fieldpadding, -1),
-		Size = UDim2.new(1, -fieldpadding * 2, 1, 0),
+		Size = UDim2.fromScale(1, 1),
 		Text = "",
-		TextColor3 = library.theme.text,
 		TextSize = textsize,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Parent = surface,
+		TextTransparency = 1,
 	})
+	local focuscaret = createtyping(frame, box, options.placeholder or "")
+
+	local underline = create("Frame", {
+		Name = "underline",
+		BackgroundColor3 = library.theme.border,
+		BorderSizePixel = 0,
+		Position = UDim2.new(0, 0, 1, -1),
+		Size = UDim2.new(1, 0, 0, 1),
+		Parent = frame,
+	})
+	-- grows from the middle while typing
+	local accent = create("Frame", {
+		Name = "accent",
+		AnchorPoint = Vector2.new(0.5, 0),
+		BackgroundColor3 = library.theme.accent,
+		BorderSizePixel = 0,
+		Position = UDim2.fromScale(0.5, 0),
+		Size = UDim2.fromScale(0, 1),
+		Parent = underline,
+	})
+
 	-- covers the text box, which would change the cursor
 	local cover = create("Frame", {
 		Name = "cover",
@@ -1304,20 +1524,30 @@ function sectionclass:textfield(options)
 	local field = setmetatable({ box = box, value = "" }, fieldclass)
 	local ishovered, isfocused = false, false
 
+	local function update()
+		fadetext(label, (ishovered or isfocused) and "text" or "textdim")
+		animate(underline, hovertween, {
+			BackgroundColor3 = library.theme[ishovered and "textdim" or "border"],
+		})
+		animate(accent, slidetween, { Size = UDim2.fromScale(isfocused and 1 or 0, 1) })
+	end
+
 	makepressable(self.window, cover, function(hovered)
 		ishovered = hovered
-		light(ishovered or isfocused)
+		update()
 	end, function()
 		-- waits until the press is over, because pressing outside a text box ends typing
 		task.defer(box.CaptureFocus, box)
 	end)
 	connect(box.Focused, function()
 		isfocused = true
-		light(true)
+		update()
+		focuscaret(true)
 	end)
 	connect(box.FocusLost, function()
 		isfocused = false
-		light(ishovered)
+		update()
+		focuscaret(false)
 		field:set(box.Text)
 	end)
 
