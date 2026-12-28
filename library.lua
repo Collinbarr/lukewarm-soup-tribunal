@@ -128,7 +128,7 @@ library.font = Font.new(fontfamily, Enum.FontWeight.Regular)
 library.boldfont = Font.new(fontfamily, Enum.FontWeight.Bold)
 
 local iscogloaded, cogimage = pcall(function()
-	return getcustomasset(getasset(repourl, "settings.png", "\137PNG"))
+	return getcustomasset(getasset(repourl, "cog45.png", "\137PNG"))
 end)
 if not iscogloaded then
 	cogimage = cogid
@@ -549,10 +549,7 @@ end
 
 local function updatecog(popup)
 	local isopen = popup.window.popup == popup
-	animate(popup.icon, slidetween, {
-		ImageColor3 = library.theme[isopen and "accent" or popup.hovered and "text" or "textdim"],
-		Rotation = isopen and 180 or 0,
-	})
+	popup.icon.ImageColor3 = library.theme[isopen and "accent" or popup.hovered and "text" or "textdim"]
 end
 
 local function closepopup(window)
@@ -768,6 +765,7 @@ function toggleclass:settings()
 		BackgroundTransparency = 1,
 		Image = cogimage,
 		ImageColor3 = library.theme.textdim,
+		Rotation = iscogloaded and 0 or 45, -- cog45.png is already drawn at 45 degrees, which is sharper
 		Position = UDim2.fromOffset((rowheight - cogsize) / 2, (rowheight - cogsize) / 2),
 		Size = UDim2.fromOffset(cogsize, cogsize),
 		Parent = button,
