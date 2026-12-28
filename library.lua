@@ -24,16 +24,16 @@ local library = {
 	open = true,
 	togglekey = Enum.KeyCode.RightControl,
 	theme = {
-		outline = Color3.fromRGB(8, 9, 13),
-		border = Color3.fromRGB(43, 45, 59),
-		surface = Color3.fromRGB(24, 25, 33),
-		background = Color3.fromRGB(18, 19, 26),
-		well = Color3.fromRGB(13, 14, 19),
+		outline = Color3.fromRGB(10, 10, 11),
+		border = Color3.fromRGB(46, 47, 50),
+		surface = Color3.fromRGB(31, 32, 34),
+		background = Color3.fromRGB(23, 24, 25),
+		well = Color3.fromRGB(18, 18, 20),
 		accent = Color3.fromRGB(142, 148, 235), -- periwinkle
-		text = Color3.fromRGB(226, 228, 240),
-		textdim = Color3.fromRGB(122, 125, 145),
-		tablight = Color3.fromRGB(38, 40, 54),
-		tabdark = Color3.fromRGB(24, 25, 33),
+		text = Color3.fromRGB(226, 227, 230),
+		textdim = Color3.fromRGB(132, 134, 139),
+		tablight = Color3.fromRGB(46, 47, 51),
+		tabdark = Color3.fromRGB(29, 30, 32),
 	},
 }
 
@@ -267,7 +267,6 @@ local function updatetab(tab)
 	local color = (isselected or tab.hovered) and library.theme.text or library.theme.textdim
 
 	tab.page.Visible = isselected
-	tab.line.Visible = isselected
 	tab.fill.BackgroundColor3 = isselected and library.theme.tablight or library.theme.tabdark
 	tweenservice:Create(tab.label, hovertween, { TextColor3 = color }):Play()
 end
@@ -290,15 +289,6 @@ function windowclass:tab(name)
 		button = button,
 		fill = fill,
 		hovered = false,
-		line = create("Frame", {
-			Name = "line",
-			BackgroundColor3 = library.theme.accent,
-			BorderSizePixel = 0,
-			Position = UDim2.new(0, 0, 1, -1),
-			Size = UDim2.new(1, 0, 0, 1),
-			Visible = false,
-			Parent = fill,
-		}),
 		label = create("TextLabel", {
 			Name = "label",
 			BackgroundTransparency = 1,
@@ -350,9 +340,8 @@ function windowclass:tab(name)
 
 	if #self.tabs == 1 then
 		-- make room for the bar below the content
-		local top = areagap + accentheight
 		self.tabbar.Visible = true
-		self.contentarea.Size = UDim2.new(1, -areagap * 2, 1, -top - areagap * 2 - tabbarheight)
+		self.contentarea.Size = UDim2.new(1, -areagap * 2, 1, -areagap * 3 - tabbarheight)
 		tab:select()
 	end
 
@@ -392,12 +381,20 @@ function library:window(options)
 
 	local surface = createlayer(createlayer(frame, "border", 1), "surface", 1)
 
+	create("Frame", {
+		Name = "accent",
+		BackgroundColor3 = library.theme.accent,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, accentheight),
+		Parent = surface,
+	})
+
 	local title = create("TextLabel", {
 		Name = "title",
 		AutomaticSize = Enum.AutomaticSize.X,
 		BackgroundTransparency = 1,
 		FontFace = boldfont,
-		Position = UDim2.fromOffset(edge + 2, 0),
+		Position = UDim2.fromOffset(edge + 2, accentheight),
 		Size = UDim2.fromOffset(0, titleheight),
 		Text = options.title or "spectral",
 		TextColor3 = Color3.new(1, 1, 1),
@@ -419,20 +416,11 @@ function library:window(options)
 	})
 	tweenservice:Create(shimmer, shimmertween, { Offset = Vector2.new(1, 0) }):Play()
 
-	local panelborder = createlayer(surface, "border", edge, titleheight, edge, edge)
+	local panelborder = createlayer(surface, "border", edge, accentheight + titleheight, edge, edge)
 	local background = createlayer(createlayer(panelborder, "outline", 1), "background", 1)
 
-	create("Frame", {
-		Name = "accent",
-		BackgroundColor3 = library.theme.accent,
-		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, accentheight),
-		Parent = background,
-	})
-
 	-- both areas look sunken: light border, dark outline, darkest fill, then padding inside
-	local contentarea = createlayer(background, "border", areagap, areagap + accentheight)
-	contentarea.Size = UDim2.new(1, -areagap * 2, 1, -areagap * 2 - accentheight)
+	local contentarea = createlayer(background, "border", areagap)
 	local contentwell = createlayer(createlayer(contentarea, "outline", 1), "well", 1)
 	local content = create("Frame", {
 		Name = "content",
