@@ -29,6 +29,7 @@ for _, tab in { combat, render, environment, character } do
 	local settings = optionone:settings() -- the cog next to the toggle
 	settings:toggle({ name = "setting one", default = true })
 	settings:toggle({ name = "setting two" })
+	settings:slider({ name = "amount", min = 0, max = 1, step = 0.05, default = 0.5 })
 
 	left:toggle({ name = "option two" })
 	left:toggle({
@@ -40,6 +41,16 @@ for _, tab in { combat, render, environment, character } do
 
 	local right = general:section("extra", "right")
 	right:toggle({ name = "option four" })
+	right:slider({ name = "slider", min = 0, max = 100, default = 50, suffix = "%" })
+	right:slider({
+		name = "speed",
+		min = 16,
+		max = 200,
+		default = 16,
+		callback = function(value)
+			print("speed is", value)
+		end,
+	})
 end
 
 local interface = configs:section("interface", "left")

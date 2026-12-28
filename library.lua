@@ -47,7 +47,7 @@ local fonturl =
 	"https://raw.githubusercontent.com/AllskyTeam/allsky/c8b8ab092956905802d29df683b117d0340a10ec/config_repo/overlay/system_fonts/"
 
 local repourl = "https://raw.githubusercontent.com/Collinbarr/lukewarm-soup-tribunal/main/assets/"
-local cogid = "rbxassetid://108170241681683" -- used when the file can't be downloaded
+local cogid = "rbxassetid://94267267860011" -- used when the file can't be downloaded
 
 local textsize = 14
 local accentheight = 2
@@ -61,6 +61,11 @@ local subtabareaheight = 36
 local contentpadding = 8
 local rowheight = 18
 local boxsize = 11
+local boxglow = 4 -- how far the glow around a toggle that's on reaches
+local barheight = 20
+local sliderheight = rowheight + barheight + 4 -- the name, the bar and a gap under it
+local emptytextsize = 10 -- a slider's value grows from this to fulltextsize as it fills up
+local fulltextsize = 16
 local cogsize = 12 -- the same size as the image, scaling it would blur it
 local popupwidth = 150
 local popuppadding = 5
@@ -77,6 +82,9 @@ local pagetween = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirecti
 local slidetween = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 local snaptween = TweenInfo.new(0) -- replaces a running tween and finishes right away
 local slidedistance = 8 -- how far pages and windows move while they fade in
+local filltween = TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local glowtween = TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local slidertween = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
 for _, folder in { "SpectralScripts", assetfolder } do
@@ -128,7 +136,7 @@ library.font = Font.new(fontfamily, Enum.FontWeight.Regular)
 library.boldfont = Font.new(fontfamily, Enum.FontWeight.Bold)
 
 local iscogloaded, cogimage = pcall(function()
-	return getcustomasset(getasset(repourl, "cog45.png", "\137PNG"))
+	return getcustomasset(getasset(repourl, "cogsmooth.png", "\137PNG"))
 end)
 if not iscogloaded then
 	cogimage = cogid
@@ -449,7 +457,7 @@ local function makepressable(window, frame, onhover, onpress)
 		if input.UserInputType == Enum.UserInputType.MouseMovement then
 			onhover(true)
 		elseif ispressed(input) then
-			onpress()
+			onpress(input)
 		end
 	end)
 
@@ -597,49 +605,169 @@ end
 local toggleclass = {}
 toggleclass.__index = toggleclass
 
--- the fill grows from the middle of the box and the box lights up while hovered
 local function updatetoggle(toggle)
-	local value, hovered = toggle.value, toggle.hovered
+	local islit = toggle.value or toggle.hovered
+	animate(toggle.boxborder, hovertween, {
+		BackgroundColor3 = library.theme[islit and "accent" or "border"],
+	})
+	fadetext(toggle.label, islit and "text" or "textdim")
+end
+
+-- turning on grows a white fill that cools down to the accent, with a flash of light around the box
+-- turning off shrinks the fill and fades the light
+local function filltoggle(toggle)
+	local fill, value = toggle.fill, toggle.value
 	local fillsize = value and boxsize - 2 or 0
 
-	animate(toggle.fill, hovertween, {
+	if value then
+		fill.BackgroundColor3 = library.theme.shine
+		animate(fill, glowtween, { BackgroundColor3 = library.theme.accent })
+	end
+	animate(fill, filltween, {
 		BackgroundTransparency = value and 0 or 1,
 		Size = UDim2.fromOffset(fillsize, fillsize),
 	})
-	animate(toggle.boxborder, hovertween, {
-		BackgroundColor3 = library.theme[hovered and "accent" or "border"],
-	})
-	fadetext(toggle.label, (value or hovered) and "text" or "textdim")
+
+	for _, layer in toggle.glow do
+		if value then
+			layer.BackgroundTransparency = 0.72
+		end
+		animate(layer, glowtween, { BackgroundTransparency = value and 0.95 or 1 })
+	end
 end
 
 function toggleclass:set(value)
+	local ischanged = value ~= self.value
 	self.value = value
-	updatetoggle(self)
+
+	if ischanged then
+		updatetoggle(self)
+		filltoggle(self)
+	end
 
 	if self.callback then
 		task.spawn(self.callback, value)
 	end
 end
 
+local sliderclass = {}
+sliderclass.__index = sliderclass
+
+local draggedslider, sliderinput
+
+-- moves the fill and makes the value bigger the fuller the slider is
+local function updateslider(slider, info)
+	local fullness = (slider.value - slider.min) / (slider.max - slider.min)
+	slider.valuelabel.Text = slider.value .. slider.suffix
+
+	animate(slider.fill, info, { Size = UDim2.fromScale(fullness, 1) })
+	animate(slider.valuelabel, info, {
+		TextSize = math.round(emptytextsize + (fulltextsize - emptytextsize) * fullness),
+	})
+end
+
+function sliderclass:set(value)
+	local steps = math.round((value - self.min) / self.step)
+	value = math.clamp(self.min + steps * self.step, self.min, self.max)
+	value = tonumber(string.format("%.4f", value)) -- hides rounding errors like 0.30000000000000004
+
+	if value == self.value then
+		return
+	end
+
+	self.value = value
+	updateslider(self, slidertween)
+
+	if self.callback then
+		task.spawn(self.callback, value)
+	end
+end
+
+local function updatesliderhover(slider)
+	local islit = slider.hovered or draggedslider == slider
+	animate(slider.barborder, hovertween, {
+		BackgroundColor3 = library.theme[islit and "accent" or "border"],
+	})
+	fadetext(slider.label, islit and "text" or "textdim")
+end
+
+local function stopslider()
+	local slider = draggedslider
+	if slider then
+		draggedslider, sliderinput = nil, nil
+		updatesliderhover(slider)
+	end
+end
+
+-- follows the pointer once per frame, also when it leaves the bar
+connect(runservice.RenderStepped, function()
+	if not draggedslider then
+		return
+	end
+
+	if not library.open then
+		stopslider()
+		return
+	end
+
+	local x = userinputservice:GetMouseLocation().X
+	if sliderinput.UserInputType == Enum.UserInputType.Touch then
+		x = sliderinput.Position.X
+	end
+
+	local slider, track = draggedslider, draggedslider.track
+	local fullness = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+	slider:set(slider.min + (slider.max - slider.min) * fullness)
+end)
+
+connect(userinputservice.InputEnded, function(input)
+	if draggedslider and (input == sliderinput or input.UserInputType == sliderinput.UserInputType) then
+		stopslider()
+	end
+end)
+
+connect(userinputservice.WindowFocusReleased, stopslider)
+
 local sectionclass = {}
 sectionclass.__index = sectionclass
 
+-- adds an empty row to the bottom of a section and makes the section taller
+local function createrow(section, name, height)
+	local row = create("Frame", {
+		Name = name,
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(sectionpadding, section.top + section.height),
+		Size = UDim2.new(1, -sectionpadding * 2, 0, height),
+		Parent = section.body,
+	})
+	section.height = section.height + height
+	section.frame.Size = UDim2.new(1, 0, 0, section.top + section.height + section.bottom)
+
+	local popup = section.window.popup
+	if popup and popup.section == section then
+		layoutpopup(popup)
+	end
+
+	return row
+end
+
 -- adds an on/off box, options are name, default and callback
 function sectionclass:toggle(options)
-	local row = create("Frame", {
-		Name = options.name,
-		Active = true,
-		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(sectionpadding, self.top + self.rows * rowheight),
-		Size = UDim2.new(1, -sectionpadding * 2, 0, rowheight),
-		Parent = self.body,
-	})
-	self.rows = self.rows + 1
-	self.frame.Size = UDim2.new(1, 0, 0, self.top + self.rows * rowheight + self.bottom)
+	local row = createrow(self, options.name, rowheight)
+	row.Active = true
 
-	local popup = self.window.popup
-	if popup and popup.section == self then
-		layoutpopup(popup)
+	-- layers that get bigger, so the light is strongest next to the box
+	local glow = {}
+	for distance = 1, boxglow do
+		glow[distance] = create("Frame", {
+			Name = "glow",
+			BackgroundColor3 = library.theme.glow,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(-distance, (rowheight - boxsize) / 2 - distance),
+			Size = UDim2.fromOffset(boxsize + distance * 2, boxsize + distance * 2),
+			Parent = row,
+		})
 	end
 
 	local box = create("Frame", {
@@ -675,6 +803,7 @@ function sectionclass:toggle(options)
 		row = row,
 		boxborder = boxborder,
 		fill = fill,
+		glow = glow,
 		label = label,
 	}, toggleclass)
 
@@ -686,7 +815,80 @@ function sectionclass:toggle(options)
 	end)
 
 	updatetoggle(toggle)
+	if toggle.value then
+		filltoggle(toggle)
+	end
 	return toggle
+end
+
+-- adds a thick bar with its value in the middle
+-- options are name, min, max, default, step, suffix and callback
+function sectionclass:slider(options)
+	local min, max = options.min or 0, options.max or 100
+	if min >= max then
+		error("slider max must be bigger than min", 2)
+	end
+
+	local row = createrow(self, options.name, sliderheight)
+
+	local label = createlabel(row, options.name, "textdim")
+	label.Position = UDim2.fromOffset(0, -1)
+	label.Size = UDim2.new(1, 0, 0, rowheight)
+
+	local bar = create("Frame", {
+		Name = "bar",
+		Active = true,
+		BackgroundColor3 = library.theme.outline,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, rowheight),
+		Size = UDim2.new(1, 0, 0, barheight),
+		Parent = row,
+	})
+	local barborder = createlayer(bar, "border", 1)
+	local track = createlayer(barborder, "surface", 1)
+	local fill = create("Frame", {
+		Name = "fill",
+		BackgroundColor3 = library.theme.accent,
+		BorderSizePixel = 0,
+		Size = UDim2.fromScale(0, 1),
+		Parent = track,
+	})
+	create("UIGradient", {
+		Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(0.75, 0.75, 0.75)),
+		Rotation = 90,
+		Parent = fill,
+	})
+
+	local valuelabel = createlabel(track, "", "text")
+	valuelabel.Name = "value"
+	valuelabel.FontFace = library.boldfont
+	valuelabel.TextXAlignment = Enum.TextXAlignment.Center
+	valuelabel.ZIndex = 2
+
+	local slider = setmetatable({
+		min = min,
+		max = max,
+		step = options.step or 1,
+		suffix = options.suffix or "",
+		hovered = false,
+		label = label,
+		barborder = barborder,
+		track = track,
+		fill = fill,
+		valuelabel = valuelabel,
+	}, sliderclass)
+
+	makepressable(self.window, bar, function(ishovered)
+		slider.hovered = ishovered
+		updatesliderhover(slider)
+	end, function(input)
+		draggedslider, sliderinput = slider, input
+		updatesliderhover(slider)
+	end)
+
+	slider:set(options.default or min)
+	slider.callback = options.callback -- added last so the default doesn't call it
+	return slider
 end
 
 -- a titled box that holds options
@@ -735,7 +937,7 @@ local function createsection(window, parent, name)
 		body = body,
 		top = sectiontop,
 		bottom = sectionpadding,
-		rows = 0,
+		height = 0,
 	}, sectionclass)
 end
 
@@ -765,7 +967,6 @@ function toggleclass:settings()
 		BackgroundTransparency = 1,
 		Image = cogimage,
 		ImageColor3 = library.theme.textdim,
-		Rotation = iscogloaded and 0 or 45, -- cog45.png is already drawn at 45 degrees, which is sharper
 		Position = UDim2.fromOffset((rowheight - cogsize) / 2, (rowheight - cogsize) / 2),
 		Size = UDim2.fromOffset(cogsize, cogsize),
 		Parent = button,
@@ -797,7 +998,7 @@ function toggleclass:settings()
 		body = options,
 		top = popuppadding,
 		bottom = popuppadding,
-		rows = 0,
+		height = 0,
 		ispopup = true,
 	}, sectionclass)
 
