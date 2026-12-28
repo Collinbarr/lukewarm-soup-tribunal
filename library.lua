@@ -12,12 +12,15 @@ local cloneref = cloneref or function(instance)
 end
 
 local coregui = cloneref(game:GetService("CoreGui"))
+local guiservice = cloneref(game:GetService("GuiService"))
 local httpservice = cloneref(game:GetService("HttpService"))
+local runservice = cloneref(game:GetService("RunService"))
 local userinputservice = cloneref(game:GetService("UserInputService"))
 
 local library = {
 	connections = {},
 	guis = {},
+	windows = {},
 	theme = {
 		outline = Color3.fromRGB(10, 10, 10),
 		highlight = Color3.fromRGB(60, 60, 60),
@@ -30,10 +33,15 @@ local library = {
 local layers = {
 	{ "highlight", 1 },
 	{ "border", 2 },
-	{ "highlight", 6 },
-	{ "outline", 7 },
-	{ "background", 8 },
+	{ "highlight", 3 },
+	{ "outline", 4 },
+	{ "background", 5 },
 }
+
+local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
+local cursororder = 2147483647
+local cursorimage = "rbxassetid://118819318936088"
+local cursorsize = 20
 
 local function create(class, properties)
 	local instance = Instance.new(class)
@@ -54,9 +62,96 @@ local function connect(signal, callback)
 	return connection
 end
 
--- plain input events on a frame: buttons and drag detectors would change the mouse cursor
-local function makedraggable(gui, frame)
+local function creategui(order)
+	local gui = create("ScreenGui", {
+		Name = httpservice:GenerateGUID(false),
+		DisplayOrder = order,
+		IgnoreGuiInset = true,
+		ResetOnSpawn = false,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+		Parent = gethui and gethui() or coregui,
+	})
+	library.guis[#library.guis + 1] = gui
+	return gui
+end
+
+local function iswindowhovered(window, mouse)
+	local position = window.frame.AbsolutePosition - window.gui.AbsolutePosition
+	local size = window.frame.AbsoluteSize
+
+	return window.gui.Enabled
+		and window.frame.Visible
+		and mouse.X >= position.X
+		and mouse.Y >= position.Y
+		and mouse.X < position.X + size.X
+		and mouse.Y < position.Y + size.Y
+end
+
+-- hides the roblox cursor over windows and draws the triangle in its place
+local function createcursor()
+	local forcehide = Enum.OverrideMouseIconBehavior.ForceHide
+	local previousbehavior
+
+	local label = create("ImageLabel", {
+		Name = "cursor",
+		BackgroundTransparency = 1,
+		Image = cursorimage,
+		Size = UDim2.fromOffset(cursorsize, cursorsize),
+		Visible = false,
+		Parent = creategui(cursororder),
+	})
+
+	local function hide()
+		label.Visible = false
+
+		if previousbehavior then
+			userinputservice.OverrideMouseIconBehavior = previousbehavior
+			previousbehavior = nil
+		end
+	end
+
+	connect(runservice.RenderStepped, function()
+		local mouse = userinputservice:GetMouseLocation()
+		local isactive = false
+
+		if userinputservice.MouseEnabled and not guiservice.MenuIsOpen then
+			for _, window in library.windows do
+				if window.dragging or iswindowhovered(window, mouse) then
+					isactive = true
+					break
+				end
+			end
+		end
+
+		if not isactive then
+			if label.Visible then
+				hide()
+			end
+			return
+		end
+
+		label.Position = UDim2.fromOffset(mouse.X, mouse.Y)
+		label.Visible = true
+
+		-- keep the normal cursor until the image has loaded
+		local behavior = userinputservice.OverrideMouseIconBehavior
+		if label.IsLoaded and behavior ~= forcehide then
+			previousbehavior = behavior
+			userinputservice.OverrideMouseIconBehavior = forcehide
+		end
+	end)
+
+	library.hidecursor = hide
+end
+
+local function makedraggable(window)
+	local gui, frame = window.gui, window.frame
 	local draginput, dragstart, framestart
+
+	local function stop()
+		draginput = nil
+		window.dragging = false
+	end
 
 	connect(frame.InputBegan, function(input)
 		local ismouse = input.UserInputType == Enum.UserInputType.MouseButton1
@@ -67,6 +162,7 @@ local function makedraggable(gui, frame)
 		end
 
 		draginput = input
+		window.dragging = true
 		dragstart = input.Position
 		framestart = frame.AbsolutePosition - gui.AbsolutePosition
 	end)
@@ -94,13 +190,11 @@ local function makedraggable(gui, frame)
 
 	connect(userinputservice.InputEnded, function(input)
 		if draginput and (input == draginput or input.UserInputType == draginput.UserInputType) then
-			draginput = nil
+			stop()
 		end
 	end)
 
-	connect(userinputservice.WindowFocusReleased, function()
-		draginput = nil
-	end)
+	connect(userinputservice.WindowFocusReleased, stop)
 end
 
 function library:window(options)
@@ -109,15 +203,7 @@ function library:window(options)
 	local size = options.size or Vector2.new(500, 430)
 	local viewport = workspace.CurrentCamera.ViewportSize
 
-	local gui = create("ScreenGui", {
-		Name = httpservice:GenerateGUID(false),
-		DisplayOrder = 1000,
-		IgnoreGuiInset = true,
-		ResetOnSpawn = false,
-		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-		Parent = gethui and gethui() or coregui,
-	})
-	library.guis[#library.guis + 1] = gui
+	local gui = creategui(windoworder)
 
 	local frame = create("Frame", {
 		Name = "window",
@@ -148,18 +234,31 @@ function library:window(options)
 	end
 	content.Name = "content"
 
-	makedraggable(gui, frame)
-
-	return {
+	local window = {
 		gui = gui,
 		frame = frame,
 		content = content,
+		dragging = false,
 	}
+	library.windows[#library.windows + 1] = window
+
+	makedraggable(window)
+
+	if not library.hidecursor then
+		createcursor()
+	end
+
+	return window
 end
 
 function library:unload()
 	for _, connection in library.connections do
 		connection:Disconnect()
+	end
+
+	if library.hidecursor then
+		library.hidecursor()
+		library.hidecursor = nil
 	end
 
 	for _, gui in library.guis do
@@ -168,6 +267,7 @@ function library:unload()
 
 	table.clear(library.connections)
 	table.clear(library.guis)
+	table.clear(library.windows)
 
 	if env.library == library then
 		env.library = nil
