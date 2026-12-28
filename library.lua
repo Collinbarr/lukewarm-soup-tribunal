@@ -41,16 +41,16 @@ local library = {
 
 local boldfont = Font.new("rbxasset://fonts/families/SourceSansPro.json", Enum.FontWeight.Bold)
 local titlefont = Font.new("rbxasset://fonts/families/Montserrat.json", Enum.FontWeight.Bold)
-local titlesize = 20
-local titleheight = 36 -- space between the window border and the inner panel
+local titlesize = 16
+local titleheight = 30 -- space between the window border and the inner panel
 local edge = 6 -- space between the window border and the inner panel on the other sides
 local accentheight = 2
-local areagap = 8 -- space around the content and tab areas
+local areagap = 8 -- space around the content area
 local contentpadding = 8 -- space inside the content area
-local tabpadding = 2 -- space inside the tab area and between tabs
-local tabheight = 32
-local tabbarheight = tabheight + (tabpadding + 2) * 2
-local tabtextsize = 16
+local tabgap = 2 -- space between tabs
+local tabbargap = 12 -- space between the title and the tabs
+local tabheight = 22
+local tabtextsize = 14
 local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local shimmertween = TweenInfo.new(2.4, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1)
 
@@ -251,16 +251,23 @@ end
 local windowclass = {}
 windowclass.__index = windowclass
 
--- splits the bar evenly in whole pixels
+-- fills the space right of the title, split evenly in whole pixels
 local function layouttabs(window)
 	local count = #window.tabs
-	local width = window.tabholder.AbsoluteSize.X - (count - 1) * tabpadding
+	if count == 0 then
+		return
+	end
+
+	local start = edge + 2 + math.ceil(window.title.AbsoluteSize.X) + tabbargap
+	window.tabbar.Position = UDim2.fromOffset(start, accentheight + (titleheight - tabheight) / 2)
+	window.tabbar.Size = UDim2.new(1, -start - edge, 0, tabheight)
+	local width = window.tabbar.AbsoluteSize.X - (count - 1) * tabgap
 
 	for index, tab in window.tabs do
 		local left = math.floor(width * (index - 1) / count)
 		local right = math.floor(width * index / count)
 
-		tab.button.Position = UDim2.fromOffset(left + (index - 1) * tabpadding, 0)
+		tab.button.Position = UDim2.fromOffset(left + (index - 1) * tabgap, 0)
 		tab.button.Size = UDim2.new(0, right - left, 1, 0)
 	end
 end
@@ -282,7 +289,7 @@ function windowclass:tab(name)
 		Active = true,
 		BackgroundColor3 = library.theme.border,
 		BorderSizePixel = 0,
-		Parent = self.tabholder,
+		Parent = self.tabbar,
 	})
 	local fill = createlayer(button, "tabdark", 1)
 	fill.BackgroundColor3 = Color3.new(1, 1, 1) -- the gradient supplies the color
@@ -352,9 +359,7 @@ function windowclass:tab(name)
 	end)
 
 	if #self.tabs == 1 then
-		-- make room for the bar below the content
 		self.tabbar.Visible = true
-		self.contentarea.Size = UDim2.new(1, -areagap * 2, 1, -areagap * 3 - tabbarheight)
 		tab:select()
 	end
 
@@ -432,7 +437,7 @@ function library:window(options)
 	local panelborder = createlayer(surface, "border", edge, accentheight + titleheight, edge, edge)
 	local background = createlayer(createlayer(panelborder, "outline", 1), "background", 1)
 
-	-- both areas look sunken: light border, dark outline, darkest fill, then padding inside
+	-- the content area looks sunken: light border, dark outline, darkest fill, then padding inside
 	local contentarea = createlayer(background, "border", areagap)
 	local contentwell = createlayer(createlayer(contentarea, "outline", 1), "well", 1)
 	local content = create("Frame", {
@@ -445,28 +450,15 @@ function library:window(options)
 
 	local tabbar = create("Frame", {
 		Name = "tabbar",
-		BackgroundColor3 = library.theme.border,
-		BorderSizePixel = 0,
-		Position = UDim2.new(0, areagap, 1, -areagap - tabbarheight),
-		Size = UDim2.new(1, -areagap * 2, 0, tabbarheight),
-		Visible = false,
-		Parent = background,
-	})
-	local tabwell = createlayer(createlayer(tabbar, "outline", 1), "well", 1)
-	local tabholder = create("Frame", {
-		Name = "tabs",
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(tabpadding, tabpadding),
-		Size = UDim2.new(1, -tabpadding * 2, 1, -tabpadding * 2),
-		Parent = tabwell,
+		Visible = false,
+		Parent = surface,
 	})
 
 	local window = setmetatable({
 		gui = gui,
 		tabs = {},
 		tabbar = tabbar,
-		tabholder = tabholder,
-		contentarea = contentarea,
 		frame = frame,
 		title = title,
 		content = content,
@@ -475,6 +467,11 @@ function library:window(options)
 	library.windows[#library.windows + 1] = window
 
 	makedraggable(window)
+
+	-- the title changes width when its font loads or its text changes
+	connect(title:GetPropertyChangedSignal("AbsoluteSize"), function()
+		layouttabs(window)
+	end)
 
 	gui.Enabled = library.open
 
