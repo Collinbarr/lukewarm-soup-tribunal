@@ -137,7 +137,7 @@ local dropdownrows = 6
 local patternsize = 512 -- the same size as the image
 local patterntransparency = 0.91
 local shadowsize = 24 -- how far the window's shadow reaches
-local cogsize = 12 -- the same size as the image, scaling it would blur it
+local dotsize = 3 -- the dots that open a toggle's settings
 local popupwidth = 150
 local menuwidth = 96 -- right click menus
 local keyheight = 16 -- the box that shows a hotkey
@@ -230,7 +230,6 @@ local function getimage(name, assetid)
 	return isloaded and image or assetid
 end
 
-local cogimage = getimage("cogsmooth.png", "rbxassetid://94267267860011")
 local patternimage = getimage("contours.png", "rbxassetid://114410853227623")
 local shadowimage = getimage("shadow.png", "rbxassetid://120339600492523")
 
@@ -929,10 +928,10 @@ local function filltoggle(toggle)
 	animate(toggle.fill, filltween, { Size = UDim2.fromOffset(boxsize - 2, height) })
 end
 
--- the row ends before the cog and hotkey, so pressing those doesn't press the toggle
+-- the row ends before the dots and hotkey, so pressing those doesn't press the toggle
 local function layouttoggle(toggle)
 	local row, right = toggle.row, 0
-	if toggle.hascog then
+	if toggle.hassettings then
 		right = rowheight
 	end
 
@@ -2718,7 +2717,7 @@ local function createsection(window, parent, name, path)
 	}, sectionclass)
 end
 
--- adds a cog to the right of the toggle, it opens a popup that takes options like a section does
+-- adds three dots to the right of the toggle, they open a popup that takes options like a section does
 function toggleclass:settings()
 	if self.popup then
 		return self.popup.section
@@ -2729,7 +2728,7 @@ function toggleclass:settings()
 		error("a toggle in a settings popup can't have its own settings", 2)
 	end
 
-	self.hascog = true
+	self.hassettings = true
 	layouttoggle(self)
 	local button = create("Frame", {
 		Name = "settings",
@@ -2739,17 +2738,25 @@ function toggleclass:settings()
 		Size = UDim2.fromOffset(rowheight, rowheight),
 		Parent = self.section.body,
 	})
-	local icon = create("ImageLabel", {
-		Name = "cog",
-		BackgroundTransparency = 1,
-		Image = cogimage,
-		ImageColor3 = "textdim",
-		Position = UDim2.fromOffset((rowheight - cogsize) / 2, (rowheight - cogsize) / 2),
-		Size = UDim2.fromOffset(cogsize, cogsize),
-		Parent = button,
-	})
+
+	-- three dots that end where the other controls do
+	local dots = {}
+	for index = 1, 3 do
+		dots[index] = create("Frame", {
+			Name = "dot",
+			BackgroundColor3 = "textdim",
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(3 + (index - 1) * (dotsize + 2), (rowheight - dotsize + 1) / 2),
+			Size = UDim2.fromOffset(dotsize, dotsize),
+			Parent = button,
+		})
+		create("UICorner", { CornerRadius = UDim.new(0.5, 0), Parent = dots[index] })
+	end
+
 	local popup = createpopup(window, button, popuppadding * 2, function(islit, isopen)
-		paint(icon, "ImageColor3", isopen and "accent" or islit and "text" or "textdim")
+		for _, dot in dots do
+			paint(dot, "BackgroundColor3", isopen and "accent" or islit and "text" or "textdim", hovertween)
+		end
 	end)
 	self.popup = popup
 

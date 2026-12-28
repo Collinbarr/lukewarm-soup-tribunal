@@ -27,7 +27,7 @@ for _, tab in { combat, render, environment, character } do
 
 	local left = general:section("main", "left")
 	local optionone = left:toggle({ name = "option one", default = true })
-	local settings = optionone:settings() -- the cog next to the toggle
+	local settings = optionone:settings() -- the dots next to the toggle
 	settings:toggle({ name = "setting one", default = true })
 	settings:toggle({ name = "setting two" })
 	settings:slider({ name = "amount", min = 0, max = 1, step = 0.05, default = 0.5 })
