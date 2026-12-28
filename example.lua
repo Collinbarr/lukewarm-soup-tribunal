@@ -8,15 +8,16 @@ local window = library:window({
 	size = Vector2.new(560, 480),
 })
 
-local legit = window:tab("legit")
-local rage = window:tab("rage")
-local players = window:tab("players")
-local world = window:tab("world")
+local combat = window:tab("combat")
+local render = window:tab("render")
+local environment = window:tab("environment")
+local character = window:tab("character")
 local misc = window:tab("misc")
-local scripts = window:tab("scripts")
+local cosmetics = window:tab("cosmetics")
+local extensions = window:tab("extensions")
 local configs = window:tab("configs", "bottom") -- pinned to the bottom of the sidebar
 
-for _, tab in { legit, rage, players, world } do
+for _, tab in { combat, render, environment, character } do
 	local general = tab:subtab("general")
 	tab:subtab("advanced")
 	tab:subtab("other")
