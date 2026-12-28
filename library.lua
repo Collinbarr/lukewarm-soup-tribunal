@@ -2402,8 +2402,13 @@ local function createhotkey(section, area, options, link)
 	local toggle = link.toggle
 
 	-- the box is as wide as the name of the key needs
+	local boxwidth
 	local function resize()
 		local width = math.max(math.ceil(keylabel.TextBounds.X) + 12, keyheight + 4)
+		if width == boxwidth then
+			return
+		end
+		boxwidth = width
 		animate(box, slidertween, { Size = UDim2.fromOffset(width, keyheight) })
 		if toggle then
 			area.Size = UDim2.fromOffset(width, rowheight)
@@ -2423,6 +2428,7 @@ local function createhotkey(section, area, options, link)
 		border = border,
 		surface = surface,
 		keylabel = keylabel,
+		resize = resize,
 	}, hotkeyclass)
 
 	hotkey.menu, hotkey.menuchoice = createmenu(window, area, hotkeymodes, function()
@@ -2459,6 +2465,16 @@ local function createhotkey(section, area, options, link)
 	end
 	return hotkey
 end
+
+-- roblox doesn't tell when text gets wider because its font finished loading, so this checks for a while
+task.spawn(function()
+	for _ = 1, 40 do
+		task.wait(0.5)
+		for _, hotkey in hotkeys do
+			hotkey.resize()
+		end
+	end
+end)
 
 -- a key that turns something on and off, press it to pick a key and right click it to pick a mode
 -- options are name, default, mode and callback, which gets if the hotkey is active
@@ -3583,6 +3599,10 @@ do
 		end
 
 		local function updatetexts(fps)
+			-- these stay the same, but they get wider when the font finishes loading
+			for _, name in { "title", "build" } do
+				settext(name, partsbyname[name].label.Text)
+			end
 			settext("fps", string.format("%d fps", fps))
 			settext("ping", string.format("%d ms", getping()))
 			settext("time", string.lower((string.gsub(os.date("%I:%M %p"), "^0", ""))))
