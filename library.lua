@@ -46,8 +46,8 @@ local textsize = 14
 local accentheight = 2
 local headerheight = 24
 local edge = 8 -- space between the window border and the panel
-local sidebarwidth = 96
-local tabheight = 24
+local sidebarwidth = 108
+local tabheight = 32
 local tabgap = 2
 local subtabbarheight = 24
 local contentpadding = 8
@@ -56,6 +56,10 @@ local boxsize = 11
 local sectionpadding = 8
 local sectiontop = 10 -- space above the first row, leaves room for the section title
 local shinetween = TweenInfo.new(4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, false, 1)
+local opentween = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local pagetween = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local slidetween = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local slidedistance = 8 -- how far pages and windows move while they fade in
 local hovertween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
 for _, folder in { "SpectralScripts", assetfolder } do
@@ -157,7 +161,7 @@ end
 
 local function iswindowopen()
 	for _, window in library.windows do
-		if window.gui.Enabled and window.frame.Visible then
+		if library.open and window.frame.Visible then
 			return true
 		end
 	end
@@ -288,7 +292,7 @@ local function makedraggable(window)
 
 		draginput = input
 		dragstart = getpointer(input)
-		framestart = frame.AbsolutePosition - gui.AbsolutePosition
+		framestart = Vector2.new(frame.Position.X.Offset, frame.Position.Y.Offset)
 	end)
 
 	-- moves once per frame with the newest pointer position, right before drawing
@@ -297,7 +301,7 @@ local function makedraggable(window)
 			return
 		end
 
-		if not gui.Enabled then
+		if not library.open then
 			stop()
 			return
 		end
@@ -351,8 +355,14 @@ local function createlabel(parent, text, color)
 	return label
 end
 
+local function animate(instance, info, properties)
+	local tween = tweenservice:Create(instance, info, properties)
+	tween:Play()
+	return tween
+end
+
 local function fadetext(label, color)
-	tweenservice:Create(label, hovertween, { TextColor3 = library.theme[color] }):Play()
+	animate(label, hovertween, { TextColor3 = library.theme[color] })
 end
 
 -- makes a frame clickable, plain frames are used because buttons switch the cursor to a hand
@@ -377,10 +387,24 @@ end
 local toggleclass = {}
 toggleclass.__index = toggleclass
 
+-- the fill grows from the middle of the box and the box lights up while hovered
+local function updatetoggle(toggle)
+	local value, hovered = toggle.value, toggle.hovered
+	local fillsize = value and boxsize - 2 or 0
+
+	animate(toggle.fill, hovertween, {
+		BackgroundTransparency = value and 0 or 1,
+		Size = UDim2.fromOffset(fillsize, fillsize),
+	})
+	animate(toggle.boxborder, hovertween, {
+		BackgroundColor3 = library.theme[hovered and "accent" or "border"],
+	})
+	fadetext(toggle.label, (value or hovered) and "text" or "textdim")
+end
+
 function toggleclass:set(value)
 	self.value = value
-	self.fill.Visible = value
-	fadetext(self.label, (value or self.hovered) and "text" or "textdim")
+	updatetoggle(self)
 
 	if self.callback then
 		task.spawn(self.callback, value)
@@ -411,8 +435,18 @@ function sectionclass:toggle(options)
 		Size = UDim2.fromOffset(boxsize, boxsize),
 		Parent = row,
 	})
-	createlayer(createlayer(box, "border", 1), "surface", 1)
-	local fill = createlayer(box, "accent", 1)
+	local boxborder = createlayer(box, "border", 1)
+	createlayer(boxborder, "surface", 1)
+	local fill = create("Frame", {
+		Name = "fill",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundColor3 = library.theme.accent,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(0, 0),
+		Parent = box,
+	})
 
 	local label = createlabel(row, options.name, "textdim")
 	label.Position = UDim2.fromOffset(boxsize + 6, 0)
@@ -423,19 +457,19 @@ function sectionclass:toggle(options)
 		hovered = false,
 		callback = options.callback,
 		row = row,
+		boxborder = boxborder,
 		fill = fill,
 		label = label,
 	}, toggleclass)
 
 	makepressable(self.window, row, function(ishovered)
 		toggle.hovered = ishovered
-		fadetext(label, (toggle.value or ishovered) and "text" or "textdim")
+		updatetoggle(toggle)
 	end, function()
 		toggle:set(not toggle.value)
 	end)
 
-	fill.Visible = toggle.value
-	fadetext(label, toggle.value and "text" or "textdim")
+	updatetoggle(toggle)
 	return toggle
 end
 
@@ -450,14 +484,25 @@ local function updatetab(tab)
 		tab.subtabbar.Visible = isselected
 	end
 
-	if tab.gradient then
-		-- subtabs fade from light to dark, the selected one is flipped
-		tab.gradient.Rotation = isselected and 270 or 90
-	else
-		tab.indicator.Visible = isselected
+	fadetext(tab.label, isselected and "accent" or tab.hovered and "text" or "textdim")
+end
+
+-- moves the box behind the selected tab, sliding it there unless it should snap
+local function moveindicator(owner, shouldsnap)
+	local button = owner.selected.button
+	local goal = { Position = button.Position, Size = button.Size }
+
+	if owner.indicatortween then
+		owner.indicatortween:Cancel()
+		owner.indicatortween = nil
 	end
 
-	fadetext(tab.label, isselected and "accent" or tab.hovered and "text" or "textdim")
+	if shouldsnap then
+		owner.indicator.Position = goal.Position
+		owner.indicator.Size = goal.Size
+	else
+		owner.indicatortween = animate(owner.indicator, slidetween, goal)
+	end
 end
 
 -- main tabs stack down the sidebar, subtabs split their bar evenly with a 1px line between them
@@ -466,16 +511,39 @@ local function layouttabs(owner)
 	local width = owner.tabholder.AbsoluteSize.X - (count - 1)
 
 	for index, tab in owner.tabs do
-		if tab.gradient then
-			local left = math.floor(width * (index - 1) / count)
-			local right = math.floor(width * index / count)
-			tab.button.Position = UDim2.fromOffset(left + index - 1, 0)
+		if tab.separator then
+			local left = math.floor(width * (index - 1) / count) + index - 1
+			local right = math.floor(width * index / count) + index - 1
+			tab.separator.Position = UDim2.fromOffset(left - 1, 0)
+			tab.separator.Visible = index > 1
+			tab.button.Position = UDim2.fromOffset(left, 0)
 			tab.button.Size = UDim2.new(0, right - left, 1, 0)
 		else
 			tab.button.Position = UDim2.fromOffset(0, (index - 1) * (tabheight + tabgap))
 			tab.button.Size = UDim2.new(1, 0, 0, tabheight)
 		end
 	end
+
+	moveindicator(owner, true)
+end
+
+-- fades the page in from the background color while it slides up into place
+local function revealpage(tab)
+	local window = tab.window
+	local issubtab = tab.owner ~= window
+
+	if issubtab and window.selected ~= tab.owner then
+		return
+	end
+
+	local top = issubtab and contentpadding + subtabbarheight or 0
+	window.cover.Position = UDim2.fromOffset(0, top)
+	window.cover.Size = UDim2.new(1, 0, 1, -top)
+	window.cover.BackgroundTransparency = 0
+	animate(window.cover, pagetween, { BackgroundTransparency = 1 })
+
+	tab.page.Position = UDim2.fromOffset(0, tab.pagetop + slidedistance)
+	animate(tab.page, pagetween, { Position = UDim2.fromOffset(0, tab.pagetop) })
 end
 
 -- owner is the window for main tabs and the parent tab for subtabs
@@ -484,8 +552,9 @@ local function createtab(owner, name, window, pageparent)
 	local button = create("Frame", {
 		Name = name,
 		Active = true,
-		BackgroundTransparency = issubtab and 0 or 1,
+		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
+		ZIndex = 3,
 		Parent = owner.tabholder,
 	})
 
@@ -495,6 +564,7 @@ local function createtab(owner, name, window, pageparent)
 		name = name,
 		tabs = {},
 		hovered = false,
+		pagetop = 0,
 		button = button,
 		page = create("Frame", {
 			Name = name,
@@ -506,12 +576,13 @@ local function createtab(owner, name, window, pageparent)
 	}, tabclass)
 
 	if issubtab then
-		tab.gradient = setcolors(button, library.theme.tablight, library.theme.tabdark, 90)
-	else
-		-- the selected tab gets the same box as a selected subtab
-		tab.indicator = createlayer(button, "outline", 0)
-		local fill = createlayer(createlayer(tab.indicator, "border", 1), "tabdark", 1)
-		setcolors(fill, library.theme.tablight, library.theme.tabdark, 270)
+		tab.separator = create("Frame", {
+			Name = "separator",
+			BackgroundColor3 = library.theme.border,
+			BorderSizePixel = 0,
+			Size = UDim2.new(0, 1, 1, 0),
+			Parent = owner.tabholder,
+		})
 	end
 
 	tab.label = createlabel(button, name, "textdim")
@@ -541,6 +612,8 @@ function tabclass:select()
 
 	if previous and previous ~= self then
 		updatetab(previous)
+		moveindicator(self.owner)
+		revealpage(self)
 	end
 	updatetab(self)
 end
@@ -562,14 +635,25 @@ function tabclass:subtab(name)
 		})
 		self.tabholder = create("Frame", {
 			Name = "tabs",
-			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
 			Position = UDim2.fromOffset(1, 1),
 			Size = UDim2.new(1, -2, 1, -2),
 			Parent = createlayer(self.subtabbar, "border", 1),
 		})
+		setcolors(self.tabholder, library.theme.tablight, library.theme.tabdark, 90)
+
+		-- the selected subtab has the same gradient flipped
+		self.indicator = create("Frame", {
+			Name = "indicator",
+			BorderSizePixel = 0,
+			ZIndex = 2,
+			Parent = self.tabholder,
+		})
+		setcolors(self.indicator, library.theme.tablight, library.theme.tabdark, 270)
 
 		-- make room for the bar above the page
 		local top = subtabbarheight + contentpadding
+		self.pagetop = top
 		self.page.Position = UDim2.fromOffset(0, top)
 		self.page.Size = UDim2.new(1, 0, 1, -top)
 	end
@@ -651,6 +735,32 @@ end
 local windowclass = {}
 windowclass.__index = windowclass
 
+-- fades and slides the window in or out
+-- it only sits in the canvas group while fading, because text in one can look softer
+function windowclass:animateopen(isopen)
+	local gui, frame, group = self.gui, self.frame, self.group
+
+	gui.Enabled = true
+	frame.Parent = group
+
+	local tween = tweenservice:Create(group, opentween, {
+		GroupTransparency = isopen and 0 or 1,
+		Position = UDim2.fromOffset(0, isopen and 0 or slidedistance),
+	})
+	tween.Completed:Once(function(state)
+		if state ~= Enum.PlaybackState.Completed then
+			return -- another open or close took over
+		end
+
+		if isopen then
+			frame.Parent = gui
+		else
+			gui.Enabled = false
+		end
+	end)
+	tween:Play()
+end
+
 -- adds a tab to the sidebar
 function windowclass:tab(name)
 	return createtab(self, name, self, self.content)
@@ -664,6 +774,17 @@ function library:window(options)
 	local viewport = workspace.CurrentCamera.ViewportSize
 
 	local gui = creategui(windoworder)
+	gui.Enabled = false
+
+	local group = create("CanvasGroup", {
+		Name = "fade",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		GroupTransparency = 1,
+		Position = UDim2.fromOffset(0, slidedistance),
+		Size = UDim2.fromScale(1, 1),
+		Parent = gui,
+	})
 
 	local frame = create("Frame", {
 		Name = "window",
@@ -675,7 +796,7 @@ function library:window(options)
 			math.max(math.floor((viewport.Y - size.Y) / 2), 0)
 		),
 		Size = UDim2.fromOffset(size.X, size.Y),
-		Parent = gui,
+		Parent = group,
 	})
 
 	local unlockbutton = create("TextButton", {
@@ -733,6 +854,9 @@ function library:window(options)
 		Parent = background,
 	})
 
+	local indicator = createlayer(tabholder, "outline", 0)
+	setcolors(createlayer(createlayer(indicator, "border", 1), "tabdark", 1), theme.tablight, theme.tabdark, 270)
+
 	local contentborder = createlayer(background, "border", sidebarwidth + 1, 0, 0, 0)
 	local contentarea = createlayer(contentborder, "surface", 1, 0, 0, 0)
 	local content = create("Frame", {
@@ -743,21 +867,31 @@ function library:window(options)
 		Parent = contentarea,
 	})
 
+	-- fades out over a page when it's opened, see revealpage
+	local cover = createlayer(contentarea, "surface", 0)
+	cover.BackgroundTransparency = 1
+	cover.ZIndex = 10
+
 	local window = setmetatable({
 		gui = gui,
+		group = group,
 		frame = frame,
 		title = title,
 		tabs = {},
 		pressables = {},
 		tabholder = tabholder,
+		indicator = indicator,
 		content = content,
+		cover = cover,
 		unlockbutton = unlockbutton,
 	}, windowclass)
 	library.windows[#library.windows + 1] = window
 
 	makedraggable(window)
 
-	gui.Enabled = library.open
+	if library.open then
+		window:animateopen(true)
+	end
 
 	if not library.restoremouse then
 		setupmouse()
@@ -778,10 +912,14 @@ function library:toggle(open)
 		open = not library.open
 	end
 
+	if open == library.open then
+		return
+	end
+
 	library.open = open
 
 	for _, window in library.windows do
-		window.gui.Enabled = open
+		window:animateopen(open)
 	end
 end
 
