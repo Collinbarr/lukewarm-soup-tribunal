@@ -25,9 +25,10 @@ local library = {
 	shines = {},
 	open = true,
 	shineenabled = true,
-	shineparts = { "accent bar", "title", "groupboxes", "overlays" }, -- what has a shine, change it with setshineparts
+	shineparts = { "accent bar", "title", "groupboxes", "overlays", "notifications" }, -- what has a shine, change it with setshineparts
 	togglekey = Enum.KeyCode.RightControl,
 	overlays = {},
+	notifications = {}, -- the ones on the screen, oldest first
 	ismenuopen = guiservice.MenuIsOpen, -- roblox's escape menu, everything hides while it's open
 	unloadcallbacks = {},
 	options = {}, -- every option that's saved in configs, by where it is in the ui
@@ -764,8 +765,8 @@ local function createshine(bar, width, reach, part)
 	addlight("glow", reach, width, accentheight, 1)
 	addlight("shine", reach, width * 0.6, accentheight, 1)
 
-	animate(glint, shinetween, { Position = UDim2.fromScale(1, 0) })
 	addshine(clip, part)
+	return clip, animate(glint, shinetween, { Position = UDim2.fromScale(1, 0) })
 end
 
 -- the same shine for text, a glowing white copy on top that only shows where the light is
@@ -3262,12 +3263,8 @@ function windowclass:tab(name, side)
 	return createtab(self, name, self, self.pageholder, side == "bottom")
 end
 
--- the frame of a window or overlay, with an accent bar on top and a shadow around it
--- it starts hidden, updatevisibility shows it
-local function createpanel(order, position, size, glintwidth, glow, shinepart)
-	local gui = creategui(order)
-	gui.Enabled = false
-
+-- the frame of a window, overlay or notification, with an accent bar on top and a shadow around it
+local function createpanelframe(gui, position, size)
 	local frame = create("Frame", {
 		Name = "window",
 		Active = true, -- keeps clicks from reaching the game
@@ -3301,8 +3298,17 @@ local function createpanel(order, position, size, glintwidth, glow, shinepart)
 		Size = UDim2.new(1, 0, 0, accentheight),
 		Parent = surface,
 	})
-	createshine(bar, glintwidth, glow, shinepart)
+	return frame, surface, bar
+end
 
+-- a panel with a gui of its own and a shine on its accent bar
+-- it starts hidden, updatevisibility shows it
+local function createpanel(order, position, size, glintwidth, glow, shinepart)
+	local gui = creategui(order)
+	gui.Enabled = false
+
+	local frame, surface, bar = createpanelframe(gui, position, size)
+	createshine(bar, glintwidth, glow, shinepart)
 	return gui, frame, surface
 end
 
@@ -3326,6 +3332,13 @@ local function updatevisibility()
 	for _, overlay in library.overlays do
 		overlay.gui.Enabled = overlay.enabled and not overlay.isempty and not library.ismenuopen
 		overlay.frame.Active = library.open -- clicks go through to the game while the ui is closed
+	end
+
+	if library.notificationgui then
+		library.notificationgui.Enabled = not library.ismenuopen
+	end
+	for _, notification in library.notifications do
+		notification.frame.Active = library.open
 	end
 end
 
@@ -3803,6 +3816,177 @@ do
 		updatevisibility()
 		return overlay
 	end
+
+	local notificationwidth = 260
+	local notificationmargin = 16 -- space to the corner of the screen
+	local notificationgap = 8
+	local notificationtime = 5
+	local maxnotifications = 6 -- the oldest one leaves when there are more
+	local hiddenx = notificationwidth + shadowsize -- far enough to the right that its shadow is off the screen too
+	local notifications = library.notifications
+
+	local notificationclass = {}
+	notificationclass.__index = notificationclass
+
+	-- the newest is in the corner and the older ones are stacked on top of it
+	local function layoutnotifications()
+		local y = notificationmargin
+		for index = #notifications, 1, -1 do
+			local notification = notifications[index]
+			if not notification.isclosing then
+				notification.y.goal = y
+				y = y + notification.height + notificationgap
+			end
+		end
+	end
+
+	-- fits the height to the text, which also changes when the font finishes loading
+	local function resizenotification(notification)
+		local height = accentheight + headerheight + 4 -- 4 for the borders
+		if notification.label then
+			height = height + math.ceil(notification.label.TextBounds.Y) + edge
+		end
+		if height ~= notification.height then
+			notification.height = height
+			notification.frame.Size = UDim2.fromOffset(notificationwidth, height)
+			layoutnotifications()
+		end
+	end
+
+	local function placenotification(notification)
+		notification.frame.Position =
+			UDim2.new(1, math.round(notification.x.value) - notificationmargin, 1, -math.round(notification.y.value))
+	end
+
+	-- slides it out, the ones above it move down
+	function notificationclass:close()
+		if not self.isclosing then
+			self.isclosing = true
+			self.x.goal = hiddenx + notificationmargin
+			layoutnotifications()
+		end
+	end
+
+	-- changes the text, the height follows
+	function notificationclass:set(text)
+		if self.label and self.frame.Parent then
+			self.label.Text = text
+			resizenotification(self)
+		end
+	end
+
+	local function removenotification(index)
+		local notification = table.remove(notifications, index)
+		notification.shinetween:Cancel()
+		for shineindex, shine in library.shines do
+			if shine.instance == notification.shine then
+				table.remove(library.shines, shineindex)
+				break
+			end
+		end
+
+		painted[notification.frame] = nil
+		for _, instance in notification.frame:GetDescendants() do
+			painted[instance] = nil -- otherwise every notification ever shown stays in memory
+		end
+		notification.frame:Destroy()
+	end
+
+	connect(runservice.RenderStepped, function(delta)
+		if #notifications == 0 then
+			return
+		end
+
+		local now = os.clock()
+		for index = #notifications, 1, -1 do
+			local notification = notifications[index]
+			if now >= notification.closesat then
+				notification:close()
+			end
+
+			local ismovingx = stepspring(notification.x, delta)
+			local ismovingy = stepspring(notification.y, delta)
+			if ismovingx or ismovingy then
+				placenotification(notification)
+			elseif notification.isclosing then
+				removenotification(index)
+			end
+		end
+	end)
+
+	-- shows a message in the bottom right corner, also while the ui is closed
+	-- options are title, text and duration in seconds, click it while the ui is open to close it early
+	function library:notify(options)
+		if not library.notificationgui then
+			library.notificationgui = creategui(windoworder + 1)
+		end
+
+		local duration = options.duration or notificationtime
+		local frame, surface, bar = createpanelframe(
+			library.notificationgui,
+			Vector2.zero,
+			Vector2.new(notificationwidth, 0)
+		)
+		frame.Name = "notification"
+		frame.AnchorPoint = Vector2.one
+
+		local title = createlabel(surface, options.title or "spectral", "text")
+		title.FontFace = library.boldfont
+		title.Position = UDim2.fromOffset(edge, accentheight)
+		title.Size = UDim2.new(1, -edge * 2, 0, headerheight)
+		title.TextTruncate = Enum.TextTruncate.AtEnd
+
+		local notification = setmetatable({
+			frame = frame,
+			height = 0,
+			closesat = os.clock() + duration,
+			x = createspring(hiddenx),
+			y = createspring(notificationmargin),
+		}, notificationclass)
+
+		if options.text then
+			local label = createlabel(surface, options.text, "textdim")
+			label.Position = UDim2.fromOffset(edge, accentheight + headerheight)
+			label.Size = UDim2.new(1, -edge * 2, 0, 400) -- tall enough to measure all of the text
+			label.TextWrapped = true
+			label.TextYAlignment = Enum.TextYAlignment.Top
+			notification.label = label
+			label:GetPropertyChangedSignal("TextBounds"):Connect(function()
+				resizenotification(notification)
+			end)
+		end
+
+		-- the bar on top shrinks back to the left as time runs out, the shine stays on what's left of it
+		notification.shine, notification.shinetween =
+			createshine(bar, sectionshinewidth, sectionshineglow, "notifications")
+		if duration < math.huge then
+			animate(bar, TweenInfo.new(duration, Enum.EasingStyle.Linear), { Size = UDim2.fromOffset(0, accentheight) })
+		end
+
+		frame.InputBegan:Connect(function(input)
+			if library.open and ispressed(input) then
+				notification:close()
+			end
+		end)
+
+		notification.x.goal = 0
+		notifications[#notifications + 1] = notification
+		resizenotification(notification)
+		placenotification(notification)
+
+		local count = 0
+		for index = #notifications, 1, -1 do
+			if not notifications[index].isclosing then
+				count = count + 1
+				if count > maxnotifications then
+					notifications[index]:close()
+				end
+			end
+		end
+
+		updatevisibility()
+		return notification
+	end
 end
 
 function library:window(options)
@@ -3972,7 +4156,7 @@ function library:setshine(isenabled)
 	end
 end
 
--- chooses what has a shine, parts is a list with any of "accent bar", "title" and "groupboxes"
+-- chooses what has a shine, parts is a list with any of "accent bar", "title", "groupboxes", "overlays" and "notifications"
 function library:setshineparts(parts)
 	library.shineparts = table.clone(parts)
 
@@ -4729,6 +4913,8 @@ function library:unload()
 	table.clear(library.guis)
 	table.clear(library.windows)
 	table.clear(library.overlays)
+	table.clear(library.notifications)
+	library.notificationgui = nil
 	table.clear(library.shines)
 	table.clear(library.options)
 	table.clear(hotkeys)

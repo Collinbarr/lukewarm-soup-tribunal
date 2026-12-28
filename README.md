@@ -34,9 +34,10 @@ section:toggle({ name = "option", default = true, callback = print })
 - `library:onunload(callback)` runs a function when the library is unloaded
 - right control shows or hides the ui, change it with `library.togglekey`
 - `library:toggle()` does the same from a script
-- `library:setshine(false)` turns off the moving shine, `library:setshineparts({ "accent bar", "title", "groupboxes", "overlays" })` chooses what has it
+- `library:setshine(false)` turns off the moving shine, `library:setshineparts({ "accent bar", "title", "groupboxes", "overlays", "notifications" })` chooses what has it
 - `library:watermark({ title, accenttitle, build })` shows the title, build, fps, ping and time, `library:hotkeylist()` shows the hotkeys that are active. both stay on the screen when the ui is closed and can be dragged while it's open, configs save where they are
 - both overlays have `:setvisible(false)`, `:setopacity(50)` and `:setparts({ "title", "fps" })`. the parts are `title`, `build`, `fps`, `ping` and `time` for the watermark, and `key`, `mode` and `inactive` for the hotkeys, which also shows the ones that are off
+- `library:notify({ title, text, duration })` shows a message in the bottom right corner, also while the ui is closed. the newest is at the bottom and pushes the others up, the bar on top shrinks back as time runs out. `duration` is 5 seconds by default and `math.huge` keeps it until it's closed. `notification:close()` closes it, and so does a click while the ui is open. `notification:set("text")` changes the text
 - fps is limited to the maximum frame rate in roblox's settings, executors usually ignore it
 - everything hides while roblox's escape menu is open
 - `library:unload()` removes everything

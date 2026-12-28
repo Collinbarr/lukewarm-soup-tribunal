@@ -141,7 +141,7 @@ shine:toggle({
 })
 shine:dropdown({
 	name = "shows on",
-	items = { "accent bar", "title", "groupboxes", "overlays" },
+	items = { "accent bar", "title", "groupboxes", "overlays", "notifications" },
 	default = library.shineparts,
 	multi = true, -- any number of items can be picked
 	callback = function(parts)
@@ -152,6 +152,20 @@ shine:dropdown({
 -- these stay on the screen when the ui is closed, drag them while it's open
 local watermark = library:watermark({ title = "spectral", accenttitle = "scripts", build = "developer" })
 local hotkeylist = library:hotkeylist()
+
+-- messages in the bottom right corner, new ones push the others up
+local notifycount = 0
+uisettings:section("notifications", "left"):button({
+	name = "show one",
+	callback = function()
+		notifycount = notifycount + 1
+		library:notify({
+			title = "notification " .. notifycount,
+			text = "this one goes away by itself, or when you click it",
+			duration = 5,
+		})
+	end,
+})
 
 local function addsettings(name, overlay)
 	local section = uisettings:section(name, "right")
