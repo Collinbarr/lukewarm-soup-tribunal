@@ -4229,26 +4229,28 @@ end
 	local panelgap = 8 -- space between the window and the panel
 	local snapdistance = 14 -- how close the panel has to be dragged to stick to the window again
 	local fieldofview = 30
+	local curviness = 0.4 -- how round the skeleton's joints are
 	local idleanimation = "rbxassetid://507766388"
 	local black, white = Color3.new(0, 0, 0), Color3.new(1, 1, 1)
 	local players = cloneref(game:GetService("Players"))
 
-	-- the joints that skeleton lines go between, as the part and the attachment in it
-	local head, neck = { "Head" }, { "UpperTorso", "NeckRigAttachment" }
-	local waist, hips = { "UpperTorso", "WaistRigAttachment" }, { "LowerTorso" }
-	local bones = { { head, neck }, { neck, waist }, { waist, hips } }
+	-- the joints each curve of the skeleton goes through, as the part and the attachment in it
+	-- without an attachment it's the middle of the part
+	local neck, hips = { "UpperTorso", "NeckRigAttachment" }, { "LowerTorso" }
+	local bones = { { { "Head" }, neck, { "UpperTorso", "WaistRigAttachment" }, hips } }
 	for _, side in { "Left", "Right" } do
-		local shoulder = { "UpperTorso", side .. "ShoulderRigAttachment" }
-		local elbow = { side .. "UpperArm", side .. "ElbowRigAttachment" }
-		local wrist = { side .. "LowerArm", side .. "WristRigAttachment" }
-		local hip = { "LowerTorso", side .. "HipRigAttachment" }
-		local knee = { side .. "UpperLeg", side .. "KneeRigAttachment" }
-		local ankle = { side .. "LowerLeg", side .. "AnkleRigAttachment" }
-		for _, bone in
-			{ { neck, shoulder }, { shoulder, elbow }, { elbow, wrist }, { hips, hip }, { hip, knee }, { knee, ankle } }
-		do
-			bones[#bones + 1] = bone
-		end
+		bones[#bones + 1] = {
+			neck,
+			{ "UpperTorso", side .. "ShoulderRigAttachment" },
+			{ side .. "UpperArm", side .. "ElbowRigAttachment" },
+			{ side .. "Hand" },
+		}
+		bones[#bones + 1] = {
+			hips,
+			{ "LowerTorso", side .. "HipRigAttachment" },
+			{ side .. "UpperLeg", side .. "KneeRigAttachment" },
+			{ side .. "Foot" },
+		}
 	end
 
 	-- your own avatar, or a plain one when it can't be downloaded
@@ -4451,7 +4453,7 @@ end
 		self.labels.item.Text = menu.item
 		self.labels.healthnumber.Text = tostring(math.round(menu.health * 100))
 		self:colorize(true)
-		self:updatetitle()
+		self.subtitle.Text = menu.title
 	end
 
 	-- goes from the first color to the second and back once per round, 0 and 1 are both the first one
@@ -4485,14 +4487,7 @@ end
 	end
 	movers.chams = movers.health
 	movers.tracer = movers.health
-
-	-- moves down the whole body instead of along each bone
-	function movers.skeleton(piece, first, second, round)
-		local from, to = piece.instance:GetAttribute("from"), piece.instance:GetAttribute("to")
-		if from and to then
-			piece.gradient.Color = ColorSequence.new(mix(first, second, from - round), mix(first, second, to - round))
-		end
-	end
+	movers.skeleton = movers.health -- its gradient covers the whole body, not each curve
 
 	-- one gradient over the whole box that spins around its middle, each line shows the part it's on
 	function movers.box(piece, first, second, round, preview)
@@ -4543,11 +4538,6 @@ end
 		end
 	end
 
-	function previewclass:updatetitle()
-		local accent = library.theme.accent:ToHex()
-		self.title.Text = string.format('esp preview ~ <font color="#%s">%s</font>', accent, self.menu.title)
-	end
-
 	-- a 1px line with a black outline
 	local function setline(line, x, y, width, height)
 		line.isused = true
@@ -4566,6 +4556,27 @@ end
 			frame.Size = UDim2.fromOffset(length + extra, 1 + extra)
 			frame.Rotation = math.deg(math.atan2(offset.Y, offset.X))
 		end
+	end
+
+	-- bends the lines smoothly through all of the points
+	local function setcurve(bone, points)
+		local controls = {}
+		for index, point in points do
+			local before, after = points[index - 1] or point, points[index + 1] or point
+			local direction = after - before
+			direction = direction.Magnitude > 0 and direction.Unit or direction
+
+			-- longer towards the point that's further away, so it doesn't bulge at short bones
+			local left = direction * -(point - before).Magnitude * curviness
+			local right = direction * (after - point).Magnitude * curviness
+			controls[index] = Path2DControlPoint.new(
+				UDim2.fromOffset(point.X, point.Y),
+				UDim2.fromOffset(left.X, left.Y),
+				UDim2.fromOffset(right.X, right.Y)
+			)
+		end
+		bone.back:SetControlPoints(controls)
+		bone.front:SetControlPoints(controls)
 	end
 
 	function previewclass:drawbox(left, top, width, height)
@@ -4656,14 +4667,15 @@ end
 			end
 		end
 
+		self.skeleton.Position = UDim2.fromOffset(left, top)
+		self.skeleton.Size = UDim2.fromOffset(width, height)
 		if menu.visible.skeleton then
 			for _, bone in self.bones do
-				local points = bone.points
-				local from = self:project(points[1].part.CFrame * points[1].offset)
-				local to = self:project(points[2].part.CFrame * points[2].offset)
-				setdiagonal(bone, from, to)
-				bone.front:SetAttribute("from", (from.Y - top) / height)
-				bone.front:SetAttribute("to", (to.Y - top) / height)
+				local points = {}
+				for index, joint in bone.points do
+					points[index] = self:project(joint.part.CFrame * joint.offset) - self.boxcorner
+				end
+				setcurve(bone, points)
 			end
 		end
 		setdiagonal(self.tracer, Vector2.new(size.X / 2, size.Y), Vector2.new(middle, below + 3))
@@ -4719,10 +4731,16 @@ end
 		local gui, frame, surface =
 			createpanel(overlayorder, Vector2.zero, size, sectionshinewidth, sectionshineglow, "accent bar")
 
-		local title = createlabel(surface, "", "text")
+		local title = createlabel(surface, "preview", "text")
 		title.FontFace = library.boldfont
 		title.Position = UDim2.fromOffset(edge, accentheight)
 		title.Size = UDim2.new(1, -edge * 2, 0, headerheight)
+
+		-- the page that's being shown, on the right
+		local subtitle = createlabel(surface, "", "textdim")
+		subtitle.Position = title.Position
+		subtitle.Size = title.Size
+		subtitle.TextXAlignment = Enum.TextXAlignment.Right
 
 		local area, well = createwell(surface, "preview")
 		area.Active = true
@@ -4761,7 +4779,7 @@ end
 			window = window,
 			gui = gui,
 			frame = frame,
-			title = title,
+			subtitle = subtitle,
 			viewport = viewport,
 			flatviewport = flatviewport,
 			camera = camera,
@@ -4828,8 +4846,28 @@ end
 		addpiece("chams", flatviewport, "ImageTransparency", true).Rotation = 90
 		preview.fill = addframe("fill", white, 1, true, "box")
 		preview.tracer = addline("tracer", 2, true)
+		-- as big as the box, because the gradients of the curves cover the frame they're in
+		preview.skeleton = create("Frame", {
+			Name = "skeleton",
+			BackgroundTransparency = 1,
+			ZIndex = 4,
+			Parent = canvas,
+		})
 		for index = 1, #bones do
-			preview.bones[index] = addline("skeleton", 4, true)
+			local function addpath(color, thickness, iscolored)
+				local path = create("Path2D", {
+					Color3 = color,
+					Thickness = thickness,
+					ZIndex = iscolored and 2 or 1,
+					Parent = preview.skeleton,
+				})
+				local gradient = addpiece("skeleton", path, "Transparency", iscolored)
+				if gradient then
+					gradient.Rotation = 90
+				end
+				return path
+			end
+			preview.bones[index] = { back = addpath(black, 4), front = addpath(white, 2, true) }
 		end
 		for index = 1, 8 do
 			preview.lines[index] = addline("box", 6)
@@ -4879,13 +4917,6 @@ end
 		connect(runservice.RenderStepped, function(delta)
 			preview:step(delta)
 		end)
-
-		title.RichText = true
-		themehooks[#themehooks + 1] = function()
-			if preview.menu then
-				preview:updatetitle()
-			end
-		end
 
 		window.preview = preview
 		library.options["overlays/esp preview"] = preview -- configs save where it is
