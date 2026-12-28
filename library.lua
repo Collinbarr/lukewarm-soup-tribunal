@@ -325,6 +325,26 @@ local function connect(signal, callback)
 	return connection
 end
 
+-- executors have their own fps limit that overrides the one in roblox's settings
+-- this uses the one from the settings, also when it's changed later, and puts the old one back on unload
+if setfpscap and getfpscap then
+	pcall(function()
+		local settings = UserSettings():GetService("UserGameSettings")
+		local oldcap = getfpscap()
+
+		local function update()
+			local cap = settings.FramerateCap
+			setfpscap(cap > 0 and cap or oldcap) -- it's not above 0 when no limit was picked
+		end
+
+		update()
+		connect(settings:GetPropertyChangedSignal("FramerateCap"), update)
+		function library.restorefps()
+			setfpscap(oldcap)
+		end
+	end)
+end
+
 local function creategui(order)
 	local gui = create("ScreenGui", {
 		Name = httpservice:GenerateGUID(false),
@@ -3996,6 +4016,11 @@ function library:unload()
 
 		library.restoremouse()
 		library.restoremouse = nil
+	end
+
+	if library.restorefps then
+		library.restorefps()
+		library.restorefps = nil
 	end
 
 	for _, gui in library.guis do

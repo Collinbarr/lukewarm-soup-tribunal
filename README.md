@@ -30,6 +30,7 @@ section:toggle({ name = "option", default = true, callback = print })
 - `library:setshine(false)` turns off the moving shine, `library:setshineparts({ "accent bar", "title", "groupboxes", "overlays" })` chooses what has it
 - `library:watermark({ title, accenttitle, build })` shows the title, build, fps, ping and time, `library:hotkeylist()` shows the hotkeys that are active. both stay on the screen when the ui is closed and can be dragged while it's open, configs save where they are
 - both overlays have `:setvisible(false)`, `:setopacity(50)` and `:setparts({ "title", "fps" })`. the parts are `title`, `build`, `fps`, `ping` and `time` for the watermark, and `key`, `mode` and `inactive` for the hotkeys, which also shows the ones that are off
+- fps is limited to the maximum frame rate in roblox's settings, executors usually ignore it
 - everything hides while roblox's escape menu is open
 - `library:unload()` removes everything
 - `library:settheme({ accent = Color3.fromRGB(255, 120, 40) })` recolors everything right away, `library.themecolors` lists the colors you can change
