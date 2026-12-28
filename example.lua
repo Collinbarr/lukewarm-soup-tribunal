@@ -25,7 +25,11 @@ for _, tab in { combat, render, environment, character } do
 	tab:subtab("other")
 
 	local left = general:section("main", "left")
-	left:toggle({ name = "option one", default = true })
+	local optionone = left:toggle({ name = "option one", default = true })
+	local settings = optionone:settings() -- the cog next to the toggle
+	settings:toggle({ name = "setting one", default = true })
+	settings:toggle({ name = "setting two" })
+
 	left:toggle({ name = "option two" })
 	left:toggle({
 		name = "option three",

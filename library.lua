@@ -46,6 +46,9 @@ local assetfolder = "SpectralScripts/assets"
 local fonturl =
 	"https://raw.githubusercontent.com/AllskyTeam/allsky/c8b8ab092956905802d29df683b117d0340a10ec/config_repo/overlay/system_fonts/"
 
+local repourl = "https://raw.githubusercontent.com/Collinbarr/lukewarm-soup-tribunal/main/assets/"
+local cogid = "rbxassetid://132281359636716" -- used when the file can't be downloaded
+
 local textsize = 14
 local accentheight = 2
 local headerheight = 24
@@ -58,6 +61,10 @@ local subtabareaheight = 36
 local contentpadding = 8
 local rowheight = 18
 local boxsize = 11
+local cogsize = 14
+local popupwidth = 172
+local popuppadding = 6
+local popuptop = 12 -- more space at the top, the section title sticks out into it
 local sectionpadding = 8
 local sectiontop = 10 -- space above the first row, leaves room for the section title
 local shinewidth = 180
@@ -78,13 +85,14 @@ for _, folder in { "SpectralScripts", assetfolder } do
 	end
 end
 
--- downloads a font the first time it's needed and returns its path on disk
-local function getfontfile(name)
+-- downloads a file the first time it's needed and returns its path on disk
+-- signature is what every file of that type starts with, so error pages don't get saved
+local function getasset(url, name, signature)
 	local path = assetfolder .. "/" .. name
 
 	if not isfile(path) then
-		local data = game:HttpGet(fonturl .. name)
-		if data:sub(1, 4) ~= "\0\1\0\0" then -- every ttf file starts with these bytes
+		local data = game:HttpGet(url .. name)
+		if data:sub(1, #signature) ~= signature then
 			error("could not download " .. name)
 		end
 		writefile(path, data)
@@ -99,7 +107,7 @@ local function loadverdana()
 			name = name,
 			weight = weight,
 			style = "normal",
-			assetId = getcustomasset(getfontfile(file)),
+			assetId = getcustomasset(getasset(fonturl, file, "\0\1\0\0")),
 		}
 	end
 
@@ -118,6 +126,13 @@ if not isfontloaded then
 end
 library.font = Font.new(fontfamily, Enum.FontWeight.Regular)
 library.boldfont = Font.new(fontfamily, Enum.FontWeight.Bold)
+
+local iscogloaded, cogimage = pcall(function()
+	return getcustomasset(getasset(repourl, "cog.png", "\137PNG"))
+end)
+if not iscogloaded then
+	cogimage = cogid
+end
 
 local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
 
@@ -264,7 +279,15 @@ local function isshown(instance, root)
 	return true
 end
 
+local function isinpopup(window, position)
+	return window.popup ~= nil and isinside(window.popup.clip, position)
+end
+
 local function iscontrolpressed(window, position)
+	if isinpopup(window, position) then
+		return true
+	end
+
 	for _, control in window.pressables do
 		if isinside(control, position) and isshown(control, window.frame) then
 			return true
@@ -418,6 +441,11 @@ local function makepressable(window, frame, onhover, onpress)
 	window.pressables[#window.pressables + 1] = frame
 
 	connect(frame.InputBegan, function(input)
+		-- an open popup covers whatever is behind it
+		if isinpopup(window, input.Position) and not frame:IsDescendantOf(window.popup.clip) then
+			return
+		end
+
 		if input.UserInputType == Enum.UserInputType.MouseMovement then
 			onhover(true)
 		elseif ispressed(input) then
@@ -519,6 +547,53 @@ local function createtextshine(label, text)
 	addshine(copy)
 end
 
+local function updatecog(popup)
+	local isopen = popup.window.popup == popup
+	animate(popup.icon, slidetween, {
+		ImageColor3 = library.theme[isopen and "accent" or popup.hovered and "text" or "textdim"],
+		Rotation = isopen and 90 or 0,
+	})
+end
+
+local function closepopup(window)
+	local popup = window.popup
+	if not popup then
+		return
+	end
+
+	window.popup = nil
+	updatecog(popup)
+
+	local tween = animate(popup.clip, slidetween, { Size = UDim2.fromOffset(popupwidth, 0) })
+	tween.Completed:Once(function(state)
+		if state == Enum.PlaybackState.Completed then
+			popup.clip.Visible = false
+		end
+	end)
+end
+
+-- unrolls the popup under its cog, or over it when there's no room below
+local function layoutpopup(popup)
+	local frame = popup.window.frame
+	local corner = popup.button.AbsolutePosition - frame.AbsolutePosition
+	local height = popuptop + popup.section.frame.Size.Y.Offset + popuppadding
+	local y = corner.Y + rowheight + 2
+	if y + height > frame.AbsoluteSize.Y then
+		y = corner.Y - height - 2
+	end
+
+	popup.clip.Position = UDim2.fromOffset(math.max(corner.X + rowheight - popupwidth, 0), y)
+	animate(popup.clip, slidetween, { Size = UDim2.fromOffset(popupwidth, height) })
+end
+
+local function openpopup(popup)
+	closepopup(popup.window)
+	popup.window.popup = popup
+	popup.clip.Visible = true
+	updatecog(popup)
+	layoutpopup(popup)
+end
+
 local toggleclass = {}
 toggleclass.__index = toggleclass
 
@@ -562,6 +637,11 @@ function sectionclass:toggle(options)
 	self.rows = self.rows + 1
 	self.frame.Size = UDim2.new(1, 0, 0, sectiontop + self.rows * rowheight + sectionpadding)
 
+	local popup = self.window.popup
+	if popup and popup.section == self then
+		layoutpopup(popup)
+	end
+
 	local box = create("Frame", {
 		Name = "box",
 		BackgroundColor3 = library.theme.outline,
@@ -591,6 +671,7 @@ function sectionclass:toggle(options)
 		value = options.default == true,
 		hovered = false,
 		callback = options.callback,
+		section = self,
 		row = row,
 		boxborder = boxborder,
 		fill = fill,
@@ -606,6 +687,132 @@ function sectionclass:toggle(options)
 
 	updatetoggle(toggle)
 	return toggle
+end
+
+-- a titled box that holds options
+local function createsection(window, parent, name)
+	local frame = create("Frame", {
+		Name = name,
+		BackgroundColor3 = library.theme.outline,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, sectiontop + sectionpadding),
+		Parent = parent,
+	})
+	local body = createlayer(createlayer(frame, "border", 1), "section", 1)
+
+	local bar = create("Frame", {
+		Name = "accent",
+		BackgroundColor3 = library.theme.accent,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(1, 1),
+		Size = UDim2.new(1, -2, 0, accentheight),
+		ZIndex = 2,
+		Parent = frame,
+	})
+
+	createshine(bar, sectionshinewidth, sectionshineglow)
+
+	-- only as tall as the line, so it cuts a gap in it while the text overflows above and below
+	local title = createlabel(frame, name, "text")
+	title.AutomaticSize = Enum.AutomaticSize.X
+	title.FontFace = library.boldfont
+	title.BackgroundColor3 = library.theme.section
+	title.BackgroundTransparency = 0
+	title.Position = UDim2.fromOffset(6, 1)
+	title.Size = UDim2.fromOffset(0, accentheight)
+	title.ZIndex = 3
+	create("UIPadding", {
+		PaddingTop = UDim.new(0, -1), -- moves the text up 1px without moving the gap
+		PaddingBottom = UDim.new(0, 1),
+		PaddingLeft = UDim.new(0, 3),
+		PaddingRight = UDim.new(0, 3),
+		Parent = title,
+	})
+
+	return setmetatable({
+		window = window,
+		frame = frame,
+		body = body,
+		rows = 0,
+	}, sectionclass)
+end
+
+-- adds a cog to the right of the toggle, it opens a popup that takes options like a section does
+function toggleclass:settings()
+	if self.popup then
+		return self.popup.section
+	end
+
+	local window, row = self.section.window, self.row
+	if self.section.ispopup then
+		error("a toggle in a settings popup can't have its own settings", 2)
+	end
+
+	-- the row ends before the cog, so pressing the cog doesn't press the toggle
+	row.Size = row.Size - UDim2.fromOffset(rowheight, 0)
+	local button = create("Frame", {
+		Name = "settings",
+		Active = true,
+		BackgroundTransparency = 1,
+		Position = row.Position + UDim2.new(1, 2 - sectionpadding * 2 - rowheight, 0, 0),
+		Size = UDim2.fromOffset(rowheight, rowheight),
+		Parent = self.section.body,
+	})
+	local icon = create("ImageLabel", {
+		Name = "cog",
+		BackgroundTransparency = 1,
+		Image = cogimage,
+		ImageColor3 = library.theme.textdim,
+		Position = UDim2.fromOffset((rowheight - cogsize) / 2, (rowheight - cogsize) / 2),
+		Size = UDim2.fromOffset(cogsize, cogsize),
+		Parent = button,
+	})
+	local clip = create("Frame", {
+		Name = "popup",
+		Active = true,
+		BackgroundColor3 = library.theme.outline,
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		Size = UDim2.fromOffset(popupwidth, 0),
+		Visible = false,
+		ZIndex = 20,
+		Parent = window.frame,
+	})
+
+	createlayer(createlayer(clip, "border", 1), "well", 1)
+
+	local holder = create("Frame", {
+		Name = "options",
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(popuppadding, popuptop),
+		Size = UDim2.new(1, -popuppadding * 2, 1, 0),
+		Parent = clip,
+	})
+	local section = createsection(window, holder, self.row.Name)
+	section.ispopup = true
+
+	local popup = {
+		window = window,
+		section = section,
+		button = button,
+		icon = icon,
+		clip = clip,
+		hovered = false,
+	}
+	self.popup = popup
+
+	makepressable(window, button, function(ishovered)
+		popup.hovered = ishovered
+		updatecog(popup)
+	end, function()
+		if window.popup == popup then
+			closepopup(window)
+		else
+			openpopup(popup)
+		end
+	end)
+
+	return section
 end
 
 local tabclass = {}
@@ -753,6 +960,7 @@ function tabclass:select()
 	self.owner.selected = self
 
 	if previous and previous ~= self then
+		closepopup(self.window)
 		updatetab(previous)
 		moveindicator(self.owner)
 		revealpage(self)
@@ -807,50 +1015,7 @@ function tabclass:section(name, side)
 		error('section side must be "left" or "right"', 2)
 	end
 
-	local frame = create("Frame", {
-		Name = name,
-		BackgroundColor3 = library.theme.outline,
-		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, sectiontop + sectionpadding),
-		Parent = self.columns[side],
-	})
-	local body = createlayer(createlayer(frame, "border", 1), "section", 1)
-
-	local bar = create("Frame", {
-		Name = "accent",
-		BackgroundColor3 = library.theme.accent,
-		BorderSizePixel = 0,
-		Position = UDim2.fromOffset(1, 1),
-		Size = UDim2.new(1, -2, 0, accentheight),
-		ZIndex = 2,
-		Parent = frame,
-	})
-
-	createshine(bar, sectionshinewidth, sectionshineglow)
-
-	-- only as tall as the line, so it cuts a gap in it while the text overflows above and below
-	local title = createlabel(frame, name, "text")
-	title.AutomaticSize = Enum.AutomaticSize.X
-	title.FontFace = library.boldfont
-	title.BackgroundColor3 = library.theme.section
-	title.BackgroundTransparency = 0
-	title.Position = UDim2.fromOffset(6, 1)
-	title.Size = UDim2.fromOffset(0, accentheight)
-	title.ZIndex = 3
-	create("UIPadding", {
-		PaddingTop = UDim.new(0, -1), -- moves the text up 1px without moving the gap
-		PaddingBottom = UDim.new(0, 1),
-		PaddingLeft = UDim.new(0, 3),
-		PaddingRight = UDim.new(0, 3),
-		Parent = title,
-	})
-
-	return setmetatable({
-		window = self.window,
-		frame = frame,
-		body = body,
-		rows = 0,
-	}, sectionclass)
+	return createsection(self.window, self.columns[side], name)
 end
 
 local windowclass = {}
@@ -1006,6 +1171,16 @@ function library:window(options)
 
 	makedraggable(window)
 
+	-- pressing anywhere else closes the open popup, its cog handles its own presses
+	connect(userinputservice.InputBegan, function(input)
+		local popup = window.popup
+		if popup and ispressed(input) and not isinpopup(window, input.Position) then
+			if not isinside(popup.button, input.Position) then
+				closepopup(window)
+			end
+		end
+	end)
+
 	if library.open then
 		window:animateopen(true)
 	end
@@ -1036,6 +1211,7 @@ function library:toggle(open)
 	library.open = open
 
 	for _, window in library.windows do
+		closepopup(window)
 		window:animateopen(open)
 	end
 end
