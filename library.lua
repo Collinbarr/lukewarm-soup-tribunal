@@ -4356,6 +4356,10 @@ end
 	-- fades every piece to how the menu that's shown wants it
 	function previewclass:update()
 		local menu = self.menu
+		-- the whole bar has one color, picked by how much health is left
+		local level = menu.health > 2 / 3 and "high" or menu.health > 1 / 3 and "mid" or "low"
+		menu.colors.health = menu.healthcolors[level]
+
 		for _, piece in self.pieces do
 			local isvisible = self.model ~= nil and menu.isenabled and menu.visible[piece.part] == true
 			if piece.needs and not menu.visible[piece.needs] then
@@ -4466,6 +4470,8 @@ end
 		local filled = math.round(height * menu.health)
 		self.healthback.Position = UDim2.fromOffset(left - 7, top - 1)
 		self.healthback.Size = UDim2.fromOffset(4, height + 2)
+		self.healthtrack.Position = UDim2.fromOffset(left - 6, top)
+		self.healthtrack.Size = UDim2.fromOffset(2, height)
 		self.healthbar.Position = UDim2.fromOffset(left - 6, top + height - filled)
 		self.healthbar.Size = UDim2.fromOffset(2, filled)
 		self.labels.healthnumber.Position = UDim2.fromOffset(left - 10, top + height - filled - 7)
@@ -4657,20 +4663,16 @@ end
 			preview.lines[index] = addline("box", 6)
 		end
 
-		preview.healthback = addframe("health", black, 6)
-		preview.healthbar = addframe("health", white, 7)
-		create("UIGradient", {
-			Color = ColorSequence.new(Color3.fromRGB(110, 235, 95), Color3.fromRGB(240, 70, 60)),
-			Rotation = 90,
-			Parent = preview.healthbar,
-		})
+		preview.healthback = addframe("health", black, 6) -- the 1px outline
+		preview.healthtrack = addframe("health", Color3.fromRGB(45, 45, 45), 7)
+		preview.healthbar = addframe("health", white, 8, true)
 
 		local function addtext(name, anchorx, alignment, iscolored, needs)
 			local label = create("TextLabel", {
 				Name = name,
 				AnchorPoint = Vector2.new(anchorx, 0),
 				BackgroundTransparency = 1,
-				FontFace = library.font, -- verdana
+				FontFace = library.boldfont, -- verdana
 				Size = UDim2.fromOffset(200, 14),
 				TextColor3 = white,
 				TextSize = valuetextsize,
@@ -4731,6 +4733,11 @@ end
 			distance = options.distance or "25m",
 			item = options.item or "sword",
 			health = math.clamp(options.health or 0.75, 0, 1),
+			healthcolors = {
+				high = Color3.fromRGB(110, 235, 95),
+				mid = Color3.fromRGB(245, 200, 70),
+				low = Color3.fromRGB(240, 70, 60),
+			},
 			boxstyle = "full",
 			isenabled = true,
 			haspreview = true,
@@ -4804,12 +4811,33 @@ end
 
 		local info = self:section("info", "right")
 		addpart(info, "name", "name", true, white)
-		addpart(addpart(info, "health bar", "health", true):children(), "number", "healthnumber", true)
+		local health = addpart(info, "health bar", "health", true):children()
+		for _, level in { "high", "mid", "low" } do
+			health:colorpicker({
+				name = level,
+				default = menu.healthcolors[level],
+				alpha = false,
+				callback = function(value)
+					menu.healthcolors[level] = value
+					update()
+				end,
+			})
+		end
+		addpart(health, "number", "healthnumber", true)
+		health:slider({
+			name = "preview health",
+			default = math.round(menu.health * 100),
+			suffix = "%",
+			callback = function(value)
+				menu.health = value / 100
+				update()
+			end,
+		})
 		addpart(info, "distance", "distance", true)
 		addpart(info, "held item", "item", true)
 		addpart(info, "flags", "flags", false, white)
 
-		local body = self:section("body", "right")
+		local body = self:section("body", "left")
 		addpart(body, "skeleton", "skeleton", false, white)
 		addpart(body, "chams", "chams", false, color, 0.6)
 		addpart(body, "tracer", "tracer", false, color)
