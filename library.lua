@@ -70,6 +70,11 @@ local valuetextsize = 12
 local buttonheight = 20
 local buttongap = 4 -- space between buttons, and between rows of them
 local maxbuttons = 3 -- how many fit in one row
+local fieldheight = 20 -- dropdowns and text fields
+local fieldgap = 4 -- space under a field
+local fieldpadding = 5 -- space beside the text in a field or list
+local listrows = 4 -- how many items a list shows before it scrolls
+local dropdownrows = 6
 local cogsize = 12 -- the same size as the image, scaling it would blur it
 local popupwidth = 150
 local popuppadding = 5
@@ -449,10 +454,8 @@ local function fadetext(label, color)
 	animate(label, hovertween, { TextColor3 = library.theme[color] })
 end
 
--- makes a frame clickable, plain frames are used because buttons switch the cursor to a hand
-local function makepressable(window, frame, onhover, onpress)
-	window.pressables[#window.pressables + 1] = frame
-
+-- plain frames are used for pressing because buttons switch the cursor to a hand
+local function listenpress(window, frame, onhover, onpress)
 	connect(frame.InputBegan, function(input)
 		-- an open popup covers whatever is behind it
 		if isinpopup(window, input.Position) and not frame:IsDescendantOf(window.popup.clip) then
@@ -471,6 +474,12 @@ local function makepressable(window, frame, onhover, onpress)
 			onhover(false)
 		end
 	end)
+end
+
+-- makes a frame clickable, pressing it doesn't drag the window
+local function makepressable(window, frame, onhover, onpress)
+	window.pressables[#window.pressables + 1] = frame
+	listenpress(window, frame, onhover, onpress)
 end
 
 -- a bell curve, so a shine is strongest in the middle and has no visible ends
@@ -573,7 +582,7 @@ local function closepopup(window)
 	window.popup = nil
 	updatepopup(popup)
 
-	local tween = animate(popup.clip, slidetween, { Size = UDim2.fromOffset(popupwidth, 0) })
+	local tween = animate(popup.clip, slidetween, { Size = UDim2.new(popup.clip.Size.X, UDim.new()) })
 	tween.Completed:Once(function(state)
 		if state == Enum.PlaybackState.Completed then
 			popup.clip.Visible = false
@@ -582,6 +591,7 @@ local function closepopup(window)
 end
 
 -- unrolls the popup from the top right of its button, or the top left when it would leave the screen
+-- dropdowns unroll under their button instead, or over it when there's no room
 local function layoutpopup(popup)
 	local gui = popup.window.frame:FindFirstAncestorOfClass("ScreenGui")
 	local limit = gui.AbsolutePosition + gui.AbsoluteSize
@@ -589,16 +599,25 @@ local function layoutpopup(popup)
 	local corner = button.AbsolutePosition
 	local height = popup.content.Size.Y.Offset
 
-	local x = corner.X + button.AbsoluteSize.X + popupgap
-	if x + popupwidth > limit.X then
-		x = corner.X - popupgap - popupwidth
+	local width, x, y = popupwidth, nil, nil
+	if popup.isdropdown then
+		width, x, y = button.AbsoluteSize.X, corner.X, corner.Y + button.AbsoluteSize.Y + 2
+		if y + height > limit.Y then
+			y = corner.Y - 2 - height
+		end
+	else
+		x = corner.X + button.AbsoluteSize.X + popupgap
+		if x + width > limit.X then
+			x = corner.X - popupgap - width
+		end
+		-- the first option lines up with the button, unless that puts the popup below the screen
+		y = math.min(corner.Y - popuppadding, limit.Y - height)
 	end
-	-- the first option lines up with the button, unless that puts the popup below the screen
-	local y = math.min(corner.Y - popuppadding, limit.Y - height)
 
 	local offset = Vector2.new(x, y) - popup.window.frame.AbsolutePosition
 	popup.clip.Position = UDim2.fromOffset(offset.X, offset.Y)
-	animate(popup.clip, slidetween, { Size = UDim2.fromOffset(popupwidth, height) })
+	popup.clip.Size = UDim2.new(UDim.new(0, width), popup.clip.Size.Y)
+	animate(popup.clip, slidetween, { Size = UDim2.fromOffset(width, height) })
 end
 
 local function openpopup(popup)
@@ -816,6 +835,78 @@ function pickerclass:set(color, alpha)
 	setpicker(self, hue, saturation, brightness, math.clamp(alpha or self.alpha, 0, 1))
 end
 
+-- lists and dropdowns, one of their items can be selected
+local choiceclass = {}
+choiceclass.__index = choiceclass
+
+local function updateitem(choice, index)
+	local row, item = choice.rows[index], choice.items[index]
+	local isselected = item ~= nil and item == choice.value
+
+	row.frame.Visible = item ~= nil
+	row.frame.BackgroundTransparency = isselected and 0 or 1
+	row.label.Text = item ~= nil and tostring(item) or ""
+	row.label.TextColor3 = library.theme[isselected and "accent" or row.hovered and "text" or "textdim"]
+end
+
+local function updateitems(choice)
+	for index in choice.rows do
+		updateitem(choice, index)
+	end
+end
+
+-- selects an item, or nothing when value is nil
+function choiceclass:set(value)
+	if value ~= nil and not table.find(self.items, value) then
+		error(tostring(value) .. " isn't one of the items", 2)
+	end
+	if value == self.value then
+		return
+	end
+
+	self.value = value
+	updateitems(self)
+	if self.onchange then
+		self.onchange()
+	end
+	if self.callback then
+		task.spawn(self.callback, value)
+	end
+end
+
+-- replaces the items, the selected one stays selected if it's still there
+function choiceclass:setitems(items)
+	self.items = table.clone(items)
+	for index = #self.rows + 1, #items do
+		self.addrow(index)
+	end
+
+	self.scroll.CanvasSize = UDim2.fromOffset(0, #items * rowheight)
+	updateitems(self)
+	if self.onresize then
+		self.onresize()
+	end
+	if self.value ~= nil and not table.find(self.items, self.value) then
+		self:set(nil)
+	end
+end
+
+local fieldclass = {}
+fieldclass.__index = fieldclass
+
+function fieldclass:set(text)
+	text = tostring(text)
+	self.box.Text = text
+	if text == self.value then
+		return
+	end
+
+	self.value = text
+	if self.callback then
+		task.spawn(self.callback, text)
+	end
+end
+
 local sectionclass = {}
 sectionclass.__index = sectionclass
 
@@ -967,6 +1058,229 @@ function sectionclass:slider(options)
 	slider:set(options.default or min)
 	slider.callback = options.callback -- added last so the default doesn't call it
 	return slider
+end
+
+-- a name with a bordered box under it
+local function createfield(section, name, height)
+	local row = createrow(section, name, rowheight + height + fieldgap)
+	local label = createlabel(row, name, "textdim")
+	label.Position = UDim2.fromOffset(0, -1)
+	label.Size = UDim2.new(1, 0, 0, rowheight)
+
+	local frame = create("Frame", {
+		Name = "field",
+		Active = true,
+		BackgroundColor3 = library.theme.outline,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, rowheight),
+		Size = UDim2.new(1, 0, 0, height),
+		Parent = row,
+	})
+	local border = createlayer(frame, "border", 1)
+	local surface = createlayer(border, "surface", 1)
+
+	local function light(islit)
+		animate(border, hovertween, {
+			BackgroundColor3 = library.theme[islit and "accent" or "border"],
+		})
+		fadetext(label, islit and "text" or "textdim")
+	end
+
+	return frame, surface, light
+end
+
+-- the scrolling rows of a list or dropdown, onpick runs when one is pressed
+local function createchoice(window, parent, onpick)
+	local scroll = create("ScrollingFrame", {
+		Name = "items",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		BottomImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
+		CanvasSize = UDim2.new(),
+		ElasticBehavior = Enum.ElasticBehavior.Never,
+		ScrollBarImageColor3 = library.theme.accent,
+		ScrollBarThickness = 2,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		Size = UDim2.fromScale(1, 1),
+		TopImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
+		Parent = parent,
+	})
+
+	local choice = setmetatable({ items = {}, rows = {}, scroll = scroll }, choiceclass)
+
+	function choice.addrow(index)
+		local frame = create("Frame", {
+			Name = "item",
+			Active = true,
+			BackgroundColor3 = library.theme.tablight,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(0, (index - 1) * rowheight),
+			Size = UDim2.new(1, 0, 0, rowheight),
+			Parent = scroll,
+		})
+		local label = createlabel(frame, "", "textdim")
+		label.Position = UDim2.fromOffset(fieldpadding, -1)
+		label.Size = UDim2.new(1, -fieldpadding * 2, 1, 0)
+		label.TextTruncate = Enum.TextTruncate.AtEnd
+
+		local row = { frame = frame, label = label, hovered = false }
+		choice.rows[index] = row
+
+		listenpress(window, frame, function(ishovered)
+			row.hovered = ishovered
+			updateitem(choice, index)
+		end, function()
+			choice:set(choice.items[index])
+			if onpick then
+				onpick()
+			end
+		end)
+	end
+
+	return choice
+end
+
+-- a scrolling box of items, options are name, items, default, rows and callback
+function sectionclass:list(options)
+	local rows = options.rows or listrows
+	local frame, surface = createfield(self, options.name, rows * rowheight + 4)
+	self.window.pressables[#self.window.pressables + 1] = frame
+
+	local list = createchoice(self.window, surface)
+	list:setitems(options.items or {})
+	list:set(options.default)
+	list.callback = options.callback -- added last so the default doesn't call it
+	return list
+end
+
+-- a box that unrolls a list of items, options are name, items, default and callback
+function sectionclass:dropdown(options)
+	if self.ispopup then
+		error("a dropdown can't be inside a settings popup", 2)
+	end
+
+	local window = self.window
+	local frame, surface, light = createfield(self, options.name, fieldheight)
+	addshade(surface)
+
+	local valuelabel = createlabel(surface, "", "text")
+	valuelabel.Name = "value"
+	valuelabel.Position = UDim2.fromOffset(fieldpadding, -1)
+	valuelabel.Size = UDim2.new(1, -fieldpadding * 2 - 10, 1, 0)
+	valuelabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+	-- a small triangle made of lines that get shorter, so it's always sharp
+	local arrow = {}
+	for line = 1, 4 do
+		arrow[line] = create("Frame", {
+			Name = "arrow",
+			BackgroundColor3 = library.theme.textdim,
+			BorderSizePixel = 0,
+			Position = UDim2.new(1, line - 13, 0, 5 + line),
+			Size = UDim2.fromOffset(9 - line * 2, 1),
+			Parent = surface,
+		})
+	end
+
+	local popup = createpopup(window, frame, 0, function(islit, isopen)
+		light(islit)
+		for _, line in arrow do
+			line.BackgroundColor3 = library.theme[isopen and "accent" or islit and "text" or "textdim"]
+		end
+	end)
+	popup.isdropdown = true
+
+	local holder = create("Frame", {
+		Name = "holder",
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(2, 2),
+		Size = UDim2.new(1, -4, 1, -4),
+		Parent = popup.content,
+	})
+	local dropdown = createchoice(window, holder, function()
+		-- closes a frame later, so the press doesn't also reach what's behind the popup
+		task.delay(0, function()
+			if window.popup == popup then
+				closepopup(window)
+			end
+		end)
+	end)
+
+	function dropdown.onchange()
+		local value = dropdown.value
+		valuelabel.Text = value ~= nil and tostring(value) or "none"
+		valuelabel.TextColor3 = library.theme[value ~= nil and "text" or "textdim"]
+	end
+	function dropdown.onresize()
+		local rows = math.clamp(#dropdown.items, 1, dropdownrows)
+		popup.content.Size = UDim2.new(1, 0, 0, rows * rowheight + 4)
+		if window.popup == popup then
+			layoutpopup(popup)
+		end
+	end
+
+	dropdown:setitems(options.items or {})
+	dropdown:set(options.default)
+	dropdown.onchange()
+	dropdown.callback = options.callback -- added last so the default doesn't call it
+	return dropdown
+end
+
+-- a box to type in, options are name, default, placeholder and callback
+-- the callback runs when typing ends, with enter or by clicking somewhere else
+function sectionclass:textfield(options)
+	local frame, surface, light = createfield(self, options.name, fieldheight)
+	addshade(surface)
+
+	local box = create("TextBox", {
+		Name = "text",
+		BackgroundTransparency = 1,
+		ClearTextOnFocus = false,
+		ClipsDescendants = true,
+		FontFace = library.font,
+		PlaceholderColor3 = library.theme.textdim,
+		PlaceholderText = options.placeholder or "",
+		Position = UDim2.fromOffset(fieldpadding, -1),
+		Size = UDim2.new(1, -fieldpadding * 2, 1, 0),
+		Text = "",
+		TextColor3 = library.theme.text,
+		TextSize = textsize,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = surface,
+	})
+	-- covers the text box, which would change the cursor
+	local cover = create("Frame", {
+		Name = "cover",
+		Active = true,
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+		ZIndex = 5,
+		Parent = frame,
+	})
+
+	local field = setmetatable({ box = box, value = "" }, fieldclass)
+	local ishovered, isfocused = false, false
+
+	makepressable(self.window, cover, function(hovered)
+		ishovered = hovered
+		light(ishovered or isfocused)
+	end, function()
+		-- waits until the press is over, because pressing outside a text box ends typing
+		task.defer(box.CaptureFocus, box)
+	end)
+	connect(box.Focused, function()
+		isfocused = true
+		light(true)
+	end)
+	connect(box.FocusLost, function()
+		isfocused = false
+		light(ishovered)
+		field:set(box.Text)
+	end)
+
+	field:set(options.default or "")
+	field.callback = options.callback -- added last so the default doesn't call it
+	return field
 end
 
 -- a checkerboard that shows through see-through colors

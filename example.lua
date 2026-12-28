@@ -60,6 +60,31 @@ for _, tab in { combat, render, environment, character } do
 		end,
 	})
 
+	local fields = general:section("fields", "right")
+	fields:dropdown({
+		name = "dropdown",
+		items = { "head", "torso", "left arm", "right arm", "left leg", "right leg", "random" },
+		default = "head",
+		callback = function(value)
+			print("dropdown is", value)
+		end,
+	})
+	fields:textfield({
+		name = "text field",
+		placeholder = "type here",
+		callback = function(text)
+			print("text is", text)
+		end,
+	})
+	fields:list({
+		name = "list",
+		items = { "apple", "banana", "cherry", "grape", "lemon", "mango", "orange" },
+		rows = 4, -- how many show before it scrolls
+		callback = function(value)
+			print("list is", value)
+		end,
+	})
+
 	local function press(name)
 		return function()
 			print("pressed", name)
