@@ -7353,9 +7353,9 @@ do
 		local text = (options.title or "spectral") .. (options.accenttitle or "scripts")
 		local white, margin, lineheight = Color3.new(1, 1, 1), 24, 11 -- the margin is where the sparks are
 		local position = Vector2.new((viewport.X - 200) / 2, math.floor(viewport.Y / 2) + 14)
-		local overlay = createoverlay("indicator", position, 200, 40, { "sparks", "hotkeys" }, true)
+		local overlay = createoverlay("indicator", position, 200, 40, { "sparks", "status" }, true)
 		overlay.enabled = options.enabled == true
-		overlay.parts = { "sparks" } -- only the name, the hotkeys under it can be turned on
+		overlay.parts = { "sparks", "status" } -- the name, and a line under it when a script sets one
 		overlay.ismiddle = true -- it stays at the same distance from the crosshair
 		overlay.gui.DisplayOrder = toporder
 		overlay.animation, overlay.speed = "flow", 100
@@ -7499,13 +7499,27 @@ do
 			end
 		end
 
-		local rows = {} -- by hotkey, made the first time it's shown
-		local function createrow(hotkey)
-			local label = createtext(hotkey.name, hotkey.name)
+		-- one line under the name, a script says what it reads with overlay:setstatus
+		local status, statusrow = nil, nil
+		local function createrow()
+			local label = createtext("status", "")
 			label.Size = UDim2.new(1, 0, 0, lineheight)
 			label.TextXAlignment = Enum.TextXAlignment.Center
-			rows[hotkey] = { label = label, y = overlay:addspring(0), alpha = overlay:addspring(0, fadespeed) }
-			return rows[hotkey]
+			statusrow = { label = label, y = overlay:addspring(0), alpha = overlay:addspring(0, fadespeed) }
+			return statusrow
+		end
+
+		-- nothing takes the line away again
+		function overlay:setstatus(text)
+			text = text ~= "" and text or nil
+			if status == text then
+				return
+			end
+			status = text
+			if text then
+				(statusrow or createrow()).label.Text = text
+			end
+			self.update()
 		end
 
 		function overlay.update()
@@ -7524,28 +7538,26 @@ do
 			overlay:setgoal(overlay.width, width + margin * 2)
 			local under = margin / 2 + height + 3
 
-			local isshowing, count = {}, 0
-			for _, hotkey in table.find(overlay.parts, "hotkeys") and hotkeys or {} do
-				if hotkey.active and (hotkey.key ~= nil or hotkey.mode == "always") then
-					local row = rows[hotkey] or createrow(hotkey)
-					local y = under + count * lineheight
-					if row.alpha.value == 0 then
-						snapspring(row.y, y + 6) -- slides up into its place
-					end
-					overlay:setgoal(row.y, y)
-					isshowing[hotkey] = true
-					count = count + 1
+			local isshown = status ~= nil and table.find(overlay.parts, "status") ~= nil
+			local count = 0
+			if isshown then
+				local row = statusrow or createrow()
+				if row.alpha.value == 0 then
+					snapspring(row.y, under + 6) -- slides up into its place
 				end
+				overlay:setgoal(row.y, under)
+				count = 1
 			end
-			for hotkey, row in rows do
-				overlay:setgoal(row.alpha, isshowing[hotkey] and 1 or 0)
+			if statusrow then
+				overlay:setgoal(statusrow.alpha, isshown and 1 or 0)
 			end
 			overlay:setgoal(overlay.height, under + count * lineheight + 6)
 		end
 
-		-- a hotkey starts in the name's color and turns white
+		-- the status starts in the name's color and turns white
 		function overlay.draw()
-			for _, row in rows do
+			local row = statusrow
+			if row then
 				local alpha = row.alpha.value
 				row.label.Visible = alpha > 0.01
 				row.label.Position = UDim2.fromOffset(0, math.round(row.y.value))
@@ -7614,7 +7626,6 @@ do
 		for _, letter in letters do
 			library.onbounds(letter.label, overlay.update)
 		end
-		hotkeyhooks[#hotkeyhooks + 1] = overlay.update
 		overlay.update()
 		overlay:step(0)
 		overlay:setposition((viewport.X - overlay.size.X) / 2, position.Y)
