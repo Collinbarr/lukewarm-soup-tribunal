@@ -6990,112 +6990,176 @@ do
 		return overlay
 	end
 
-	-- the script's name under the crosshair, with the accent color flowing through it, a glow and little stars around it
-	-- the hotkeys that are active are listed under it. options are title and accenttitle
+	local pixeltextsize = 8 -- a pixel of minecraftia is one on the screen then, it's blurry at others
+
+	local function loadpixelfont()
+		local path = assetfolder .. "/minecraftia.json"
+		local face = {
+			name = "Regular",
+			weight = 400,
+			style = "normal",
+			assetId = getcustomasset(getasset(repourl, "minecraftia.ttf", "\0\1\0\0")),
+		}
+		writefile(path, httpservice:JSONEncode({ name = "minecraftia", faces = { face } }))
+		return Font.new(getcustomasset(path))
+	end
+
+	-- the script's name under the crosshair in the accent color, with white light running through it
+	-- letters hop when the light gets to them and it leaves sparks behind. the hotkeys that are active are listed under it
+	-- options are title and accenttitle
 	function library:indicator(options)
 		options = options or {}
+		local isloaded, pixelfont = pcall(loadpixelfont)
+		if not isloaded then
+			warn("using verdana instead of minecraftia: " .. tostring(pixelfont))
+			pixelfont = library.boldfont
+		end
+
 		local viewport = workspace.CurrentCamera.ViewportSize
-		local margin, titleheight, lineheight = 24, 18, 14 -- the margin is where the stars are
-		local white, steps, starcount = Color3.new(1, 1, 1), 60, 9
-		local height = titleheight + margin
-		local position = Vector2.new((viewport.X - 200) / 2, math.floor(viewport.Y / 2) + 20)
-		local overlay = createoverlay("indicator", position, 200, height, { "glow", "stars", "hotkeys" }, true)
+		local text = (options.title or "spectral") .. (options.accenttitle or "scripts")
+		local white, margin, lineheight = Color3.new(1, 1, 1), 24, 11 -- the margin is where the sparks are
+		local position = Vector2.new((viewport.X - 200) / 2, math.floor(viewport.Y / 2) + 14)
+		local overlay = createoverlay("indicator", position, 200, 40, { "sparks", "hotkeys" }, true)
 		overlay.ismiddle = true -- it stays at the same distance from the crosshair
 		overlay.animation, overlay.speed = "flow", 100
 
-		local title = createlabel(overlay.content, (options.title or "spectral") .. (options.accenttitle or "scripts"), white)
-		title.Name = "title"
-		title.FontFace = library.boldfont
-		title.ZIndex = 3
+		local clock, age = 0, 0 -- age is how long it has been on the screen
+		local width, height = 0, 9 -- of the name
 
-		-- the glow is made of wide and faint outlines on top of each other, roblox's shadows are too weak for it
-		local glows, gradients = {}, { create("UIGradient", { Parent = title }) }
-		for thickness, strength in { [2] = 0.25, [3] = 0.2, [5] = 0.14, [7] = 0.1, [9] = 0.06 } do
-			local copy = create("TextLabel", {
-				Name = "glow",
+		local function createtext(name, letters)
+			local label = create("TextLabel", {
+				Name = name,
 				BackgroundTransparency = 1,
-				FontFace = library.boldfont,
-				Text = title.Text,
-				TextSize = textsize,
-				TextTransparency = 1,
+				FontFace = pixelfont,
+				Text = letters,
+				TextColor3 = white,
+				TextSize = pixeltextsize,
 				TextXAlignment = Enum.TextXAlignment.Left,
 				Parent = overlay.content,
 			})
-			local stroke = create("UIStroke", { Color = white, Thickness = thickness, Parent = copy })
-			glows[#glows + 1] = { label = copy, stroke = stroke, strength = strength }
-			gradients[#gradients + 1] = create("UIGradient", { Parent = stroke })
+			local stroke = create("UIStroke", {
+				LineJoinMode = Enum.LineJoinMode.Miter,
+				Parent = label,
+			})
+			return label, stroke
 		end
 
-		-- one round goes through the accent bar's colors, or the accent, a color next to it and a light one
-		local colors, shown = {}, nil
-		local function getcolors(step)
-			if not colors[step] then
-				local accent = library.theme.accent
-				local hue, saturation, value = accent:ToHSV()
-				local beside = Color3.fromHSV((hue + 0.13) % 1, saturation, math.max(value, 0.9))
-				local palette = library.barcolors or { accent, beside, accent:Lerp(white, 0.8) }
-				local points = {}
-				for index = 0, 12 do
-					local place = (index / 12 - step / steps) % 1 * #palette
-					local first = math.floor(place)
-					local share = (1 - math.cos((place - first) * math.pi)) / 2
-					local color = palette[first % #palette + 1]:Lerp(palette[(first + 1) % #palette + 1], share)
-					points[index + 1] = ColorSequenceKeypoint.new(index / 12, color)
-				end
-				colors[step] = ColorSequence.new(points)
+		local letters = {}
+		for index = 1, #text do
+			local label, stroke = createtext("letter", text:sub(index, index))
+			letters[index] = { label = label, stroke = stroke, x = 0, middle = 0 }
+		end
+
+		-- where the light is from 0 to 1, it runs through the name and then waits a moment
+		local periods = { flow = 1.9, wave = 1.6, pulse = 2.4, none = 1 }
+		local function gethead(moment)
+			return overlay.animation == "flow" and moment / 1.25 * 1.7 - 0.25 or nil
+		end
+
+		-- how white a place in the name is, and how high its letter hops
+		local function getlight(place, moment)
+			local animation = overlay.animation
+			if animation == "flow" then
+				local ahead = place - gethead(moment)
+				return math.exp(-(ahead / (ahead > 0 and 0.05 or 0.2)) ^ 2), math.exp(-(ahead / 0.075) ^ 2)
+			elseif animation == "wave" then
+				local light = (0.5 + 0.5 * math.cos((place - moment / periods.wave) * math.pi * 2)) ^ 3
+				return light, light
 			end
-			return colors[step]
-		end
-		local colorsfrom
-		themehooks[#themehooks + 1] = function()
-			table.clear(colors)
-			shown = nil
+			return animation == "pulse" and 0.4 - 0.4 * math.cos(moment / periods.pulse * math.pi * 2) or 0, 0
 		end
 
-		local stars = {}
-		for index = 1, starcount do
-			local star = { age = index / starcount, life = 1, x = 0, y = -100, bars = {} }
-			for side = 1, 2 do
-				star.bars[side] = create("Frame", {
-					Name = "star",
+		-- every moment is only mixed once until the theme changes
+		local moments = {}
+		local function getmoment()
+			local index = math.floor(clock % periods[overlay.animation] * 60)
+			local moment = moments[index]
+			if not moment then
+				local accent, time = library.theme.accent, index / 60
+				moment = { colors = {}, hops = {}, head = gethead(time) }
+				for letter, item in letters do
+					local light, hop = getlight(item.middle, time)
+					moment.colors[letter] = accent:Lerp(white, light)
+					moment.hops[letter] = math.round(hop * 2)
+				end
+				moments[index] = moment
+			end
+			return moment
+		end
+		local function forget()
+			table.clear(moments)
+		end
+		themehooks[#themehooks + 1] = forget
+
+		-- sparks fly off the light and go from white to the accent while they fade
+		local sparks, sparkwait = {}, 0
+		for index = 1, 26 do
+			sparks[index] = {
+				frame = create("Frame", {
+					Name = "spark",
 					BackgroundTransparency = 1,
 					BorderSizePixel = 0,
+					Size = UDim2.fromOffset(1, 1),
 					ZIndex = 2,
 					Parent = overlay.content,
-				})
+				}),
+				age = 1,
+				life = 1,
+			}
+		end
+		local function stepsparks(delta, head)
+			local isthrown = head ~= nil and head > 0 and head < 1
+			sparkwait = table.find(overlay.parts, "sparks") and sparkwait + delta * (isthrown and 32 or 7) or 0
+
+			for _, spark in sparks do
+				if spark.age >= 1 and sparkwait >= 1 then
+					sparkwait = sparkwait - 1
+					spark.age, spark.life = 0, 0.45 + math.random() * 0.55
+					spark.x = margin + width * (isthrown and head or math.random())
+					spark.y = margin / 2 + height * (0.2 + math.random() * 0.4)
+					spark.speedx = isthrown and math.random(-34, 12) or math.random(-6, 6)
+					spark.speedy = isthrown and -math.random(16, 52) or -math.random(8, 20)
+				end
+				if spark.age < 1 then
+					spark.age = math.min(spark.age + delta / spark.life, 1)
+					local slow = 1 - spark.age * 0.6 -- they lose speed on the way
+					spark.x = spark.x + spark.speedx * slow * delta
+					spark.y = spark.y + spark.speedy * slow * delta
+					spark.frame.Position = UDim2.fromOffset(math.round(spark.x), math.round(spark.y))
+					spark.frame.BackgroundColor3 = white:Lerp(library.theme.accent, spark.age)
+					spark.frame.BackgroundTransparency = spark.age * spark.age
+				end
 			end
-			stars[index] = star
 		end
 
-		-- a star grows, shines and fades again, then it starts over somewhere else around the name
-		local function stepstar(star, delta, isvisible)
-			star.age = star.age + delta / star.life
-			if star.age >= 1 then
-				star.age, star.life = 0, 0.7 + math.random() * 0.9
-				star.x = math.random(margin - 14, overlay.size.X - margin + 14)
-				star.y = math.random() < 0.6 and math.random(2, 10) or math.random(titleheight + 6, titleheight + 13)
-				star.size = math.random(1, 3)
-				star.color = library.theme.accent:Lerp(white, math.random() * 0.9)
-			end
-
-			local light = isvisible and star.size and math.sin(star.age * math.pi) or 0
-			local reach = math.round((star.size or 0) * light)
-			for side, bar in star.bars do
-				bar.BackgroundTransparency = 1 - light
-				if light > 0 then
-					local long, thin = reach * 2 + 1, side == 1
-					bar.BackgroundColor3 = star.color
-					bar.Position = UDim2.fromOffset(star.x - (thin and 0 or reach), star.y - (thin and reach or 0))
-					bar.Size = UDim2.fromOffset(thin and 1 or long, thin and long or 1)
+		-- the letters drop in one after the other when it's shown, white first
+		local function stepletters(moment)
+			for index, letter in letters do
+				local share = math.clamp((age - index * 0.04) / 0.3, 0, 1)
+				local rest = (1 - share) ^ 3
+				local color, y = moment.colors[index], margin / 2 - moment.hops[index] - math.round(rest * 8)
+				if share < 1 then
+					color = color:Lerp(white, 1 - share)
+				end
+				if letter.y ~= y or letter.shownx ~= letter.x then
+					letter.y, letter.shownx = y, letter.x
+					letter.label.Position = UDim2.fromOffset(letter.x, y)
+				end
+				if letter.color ~= color then
+					letter.color = color
+					letter.label.TextColor3 = color
+				end
+				if letter.share ~= share then
+					letter.share = share
+					letter.label.TextTransparency = 1 - share
+					letter.stroke.Transparency = 1 - share * 0.85
 				end
 			end
 		end
 
 		local rows = {} -- by hotkey, made the first time it's shown
 		local function createrow(hotkey)
-			local label = createlabel(overlay.content, hotkey.name, "text")
-			label.Name = hotkey.name
-			label.FontFace = library.boldfont
+			local label = createtext(hotkey.name, hotkey.name)
 			label.Size = UDim2.new(1, 0, 0, lineheight)
 			label.TextXAlignment = Enum.TextXAlignment.Center
 			rows[hotkey] = { label = label, y = overlay:addspring(0), alpha = overlay:addspring(0, fadespeed) }
@@ -7103,19 +7167,26 @@ do
 		end
 
 		function overlay.update()
-			local width = math.ceil(title.TextBounds.X)
-			title.Position = UDim2.fromOffset(margin, margin / 2)
-			title.Size = UDim2.fromOffset(width, titleheight)
-			for _, glow in glows do
-				glow.label.Position, glow.label.Size = title.Position, title.Size
+			width = 0
+			for _, letter in letters do
+				letter.label.Size = UDim2.fromOffset(height, height)
+				letter.x = margin + width
+				letter.bounds = letter.label.TextBounds.X
+				width = width + letter.bounds
 			end
+			for _, letter in letters do
+				letter.middle = (letter.x - margin + letter.bounds / 2) / math.max(width, 1)
+			end
+			forget()
+
 			overlay:setgoal(overlay.width, width + margin * 2)
+			local under = margin / 2 + height + 3
 
 			local isshowing, count = {}, 0
 			for _, hotkey in table.find(overlay.parts, "hotkeys") and hotkeys or {} do
 				if hotkey.active and (hotkey.key ~= nil or hotkey.mode == "always") then
 					local row = rows[hotkey] or createrow(hotkey)
-					local y = margin / 2 + titleheight + count * lineheight
+					local y = under + count * lineheight
 					if row.alpha.value == 0 then
 						snapspring(row.y, y + 6) -- slides up into its place
 					end
@@ -7127,24 +7198,29 @@ do
 			for hotkey, row in rows do
 				overlay:setgoal(row.alpha, isshowing[hotkey] and 1 or 0)
 			end
-			overlay:setgoal(overlay.height, height + count * lineheight)
+			overlay:setgoal(overlay.height, under + count * lineheight + 6)
 		end
 
+		-- a hotkey starts in the accent color and turns white
 		function overlay.draw()
 			for _, row in rows do
-				row.label.Visible = row.alpha.value > 0.01
+				local alpha = row.alpha.value
+				row.label.Visible = alpha > 0.01
 				row.label.Position = UDim2.fromOffset(0, math.round(row.y.value))
-				setlabelalpha(row.label, row.alpha.value)
+				row.label.TextColor3 = library.theme.accent:Lerp(white, math.clamp(alpha, 0, 1) ^ 3)
+				setlabelalpha(row.label, alpha)
 			end
 		end
 
 		function overlay.addoptions(settings)
 			settings:dropdown({
 				name = "animation",
-				items = { "flow", "pulse", "none" },
+				items = { "flow", "wave", "pulse", "none" },
 				default = overlay.animation,
 				callback = function(animation)
 					overlay.animation = animation or overlay.animation
+					clock = 0
+					forget()
 				end,
 			})
 			settings:slider({
@@ -7160,41 +7236,28 @@ do
 			})
 		end
 
-		local clock, waited = 0, 0
+		local waited = 0
 		connect(runservice.RenderStepped, function(delta)
-			waited = waited + delta
-			if waited < 1 / 61 or not overlay.gui.Enabled then
+			if not overlay.gui.Enabled then
+				age = 0
 				return
 			end
-			clock = clock + waited * overlay.speed / 100
+			waited = waited + delta
+			if waited < 1 / 61 then
+				return
+			end
+			delta, waited = math.min(waited, 0.1), 0
+			age = age + delta
+			clock = clock + delta * overlay.speed / 100
 
-			if colorsfrom ~= library.barcolors then
-				colorsfrom = library.barcolors
-				table.clear(colors)
-				shown = nil
-			end
-			local step = overlay.animation == "flow" and math.floor(clock * steps / 2.5) % steps or 0
-			if shown ~= step then
-				shown = step
-				for _, gradient in gradients do
-					gradient.Color = getcolors(step)
-				end
-			end
-
-			local wave = overlay.animation == "none" and 1 or (1 - math.cos(clock * 2.4)) / 2
-			title.TextTransparency = overlay.animation == "pulse" and 0.5 - wave * 0.5 or 0
-			local light = table.find(overlay.parts, "glow") and 0.55 + wave * 0.45 or 0
-			for _, glow in glows do
-				glow.stroke.Transparency = 1 - glow.strength * light
-			end
-			local hasstars = table.find(overlay.parts, "stars") ~= nil
-			for _, star in stars do
-				stepstar(star, waited, hasstars)
-			end
-			waited = 0
+			local moment = getmoment()
+			stepletters(moment)
+			stepsparks(delta, moment.head)
 		end)
 
-		library.onbounds(title, overlay.update)
+		for _, letter in letters do
+			library.onbounds(letter.label, overlay.update)
+		end
 		hotkeyhooks[#hotkeyhooks + 1] = overlay.update
 		overlay.update()
 		overlay:step(0)
