@@ -369,6 +369,7 @@ local shadowimage = getimage("shadow.png", "rbxassetid://120339600492523")
 
 local windoworder = -10 -- roblox's own guis start at -2, so windows stay underneath them
 local overlayorder = -11
+local toporder = 2147483646 -- over everything, roblox's own menus too
 
 for key, hex in library.presets.default do
 	library.theme[key] = Color3.fromHex(hex)
@@ -7062,6 +7063,7 @@ do
 		local position = Vector2.new((viewport.X - 200) / 2, math.floor(viewport.Y / 2) + 14)
 		local overlay = createoverlay("indicator", position, 200, 40, { "sparks", "hotkeys" }, true)
 		overlay.ismiddle = true -- it stays at the same distance from the crosshair
+		overlay.gui.DisplayOrder = toporder
 		overlay.animation, overlay.speed = "flow", 100
 		overlay.color, overlay.light = options.color or Color3.fromRGB(157, 157, 255), options.light or white
 
