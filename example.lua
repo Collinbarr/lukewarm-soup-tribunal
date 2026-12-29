@@ -7,7 +7,6 @@ local window = library:window({
 	title = "spectral",
 	accenttitle = "scripts", -- shown in the accent color
 	build = "developer", -- in the top right, "developer", "free" or "premium"
-	size = Vector2.new(560, 480),
 	minsize = Vector2.new(360, 260), -- drag the bottom right corner to resize it
 	maxsize = Vector2.new(1000, 800),
 })

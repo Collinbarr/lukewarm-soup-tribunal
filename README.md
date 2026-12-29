@@ -37,14 +37,14 @@ every option is made with a table that has a `name`, and most take a `default` a
 
 every option and button also takes these:
 
-- `tooltip = "what it does"` shows a short text when the mouse rests on it. the search looks through it too
+- `tooltip = "what it does"` shows a short text when the mouse rests on it. names that are too long for their place show in full the same way. the search looks through it too
 - `risky = true` gives it a warning color, and its tooltip says it can get you banned
 
 the default doesn't run the callback. give an option `save = false` to leave it out of configs.
 
 ## everything there is
 
-- `library:window({ title = "spectral", accenttitle = "scripts", build = "developer", size = Vector2.new(560, 480), minsize, maxsize })` makes a draggable window. the bottom right corner resizes it between `minsize` and `maxsize`, `resizable = false` turns that off and `window:setsize(600, 500)` does it from a script. `horizontal = true` puts the tabs beside the title instead of in a sidebar
+- `library:window({ title = "spectral", accenttitle = "scripts", build = "developer", minsize, maxsize })` makes a draggable window. it always starts at 500x400. the bottom right corner resizes it between `minsize` and `maxsize`, `resizable = false` turns that off and `window:setsize(600, 500)` does it from a script. `horizontal = true` puts the tabs beside the title instead of in a sidebar
 - `build` is `"developer"`, `"free"` or `"premium"`, anything else is ignored. `library:setbuild("premium")` changes it later, in the menu and the watermark, and `library.build` reads it
 - `window:tab("combat")` adds a tab to the sidebar, `window:tab("configs", "bottom")` pins one to the bottom, `tab:subtab("general")` adds a subtab under it
 - `tab:section("main", "left")` adds a titled box to a tab or subtab, on the left or right. each side scrolls by itself when it's too long. narrow pages put the right side under the left and scroll as one
@@ -83,7 +83,7 @@ the default doesn't run the callback. give an option `save = false` to leave it 
 - the first time someone uses the library a message shows the menu key and where configs are. `library:window({ welcome = "text" })` changes it and `welcome = false` turns it off
 - `library:toggle()` does the same from a script
 - `library:setlocked(true)` locks everything in place, so nothing can be moved or resized by accident
-- on phones and tablets the window is horizontal and its size is a part of the screen instead of `size`, so it fits any display and changes when the phone is turned. the tabs beside the title can be swiped. resizing it there is saved apart from the size on a computer. `minsize` and `maxsize` still count
+- on phones and tablets the window is horizontal and its size is a part of the screen instead of 500x400, so it fits any display and changes when the phone is turned. the tabs beside the title can be swiped. resizing it there is saved apart from the size on a computer. `minsize` and `maxsize` still count
 - phones and tablets get a small box with a button to hide the ui and one to lock it. `library:mobilebuttons()` shows it on a computer too and returns it, it has the same functions as the overlays below with the parts `hide` and `lock`. `library:window({ mobile = false })` leaves it out, and `library.ismobile` tells if it's a phone or tablet
 - `library:setshine(false)` turns off the moving shine, `library:setshineparts({ "accent bar", "title", "groupboxes", "overlays", "notifications" })` chooses what has it
 - `library:watermark({ title, accenttitle, build })` shows the title, build, fps, ping and time, `library:hotkeylist()` shows the hotkeys that are active. both stay on the screen when the ui is closed and can be dragged while it's open, configs save where they are

@@ -1774,7 +1774,7 @@ function sectionclass:toggle(options)
 	local label = createlabel(row, options.name, "textdim")
 	label.Position = UDim2.fromOffset(boxsize + 6, -1)
 	label.Size = UDim2.new(1, -boxsize - 10, 1, 0)
-	label.TextTruncate = Enum.TextTruncate.AtEnd
+	label.TextTruncate = Enum.TextTruncate.SplitWord
 
 	local toggle = setmetatable({
 		name = options.name,
@@ -3266,7 +3266,7 @@ local function createbutton(window, row, options, index, count)
 
 	local label = createlabel(surface, options.name, "textdim")
 	label.TextXAlignment = Enum.TextXAlignment.Center
-	label.TextTruncate = Enum.TextTruncate.AtEnd
+	label.TextTruncate = Enum.TextTruncate.SplitWord
 	label.Position = UDim2.fromOffset(0, -1)
 
 	local button = setmetatable({
@@ -5131,9 +5131,9 @@ do
 		{ "toggle", "slider", "rangeslider", "dropdown", "list", "textfield", "hotkey", "colorpicker", "curve", "code" }
 	local plainkinds = { "label", "image", "graph", "shader" } -- these don't have a callback
 
-	-- tooltips, they show when the mouse rests on an option that has one
+	-- tooltips, they show when the mouse rests on an option that has one or a name that was cut off
 	local tipdelay, tipwidth = 0.4, 230
-	local tipentries = {}
+	local tipentries = {} -- lists by section, so only the ones under the mouse are looked through
 	local hovered, tip, tiplabel
 
 	local function hidetip()
@@ -5146,6 +5146,11 @@ do
 
 	local function clean(text)
 		return (string.gsub(text, "[<>&]", { ["<"] = "&lt;", [">"] = "&gt;", ["&"] = "&amp;" }))
+	end
+
+	-- if the name is too long for its place
+	local function iscut(entry)
+		return entry.label ~= nil and not entry.label.TextFits
 	end
 
 	local function showtip(entry)
@@ -5169,9 +5174,12 @@ do
 		end
 
 		local lines = {}
+		if iscut(entry) then
+			lines[1] = clean(entry.name)
+		end
 		if entry.isrisky then
 			local color = library.theme.risky:ToHex()
-			lines[1] = '<font color="#' .. color .. '">risky, this can get you banned</font>'
+			lines[#lines + 1] = '<font color="#' .. color .. '">risky, this can get you banned</font>'
 		end
 		lines[#lines + 1] = entry.tooltip and clean(entry.tooltip)
 		tiplabel.Text = table.concat(lines, "\n")
@@ -5192,16 +5200,22 @@ do
 		if not library.open or library.ismenuopen or library.ismobile then
 			return nil
 		end
-		for index = #tipentries, 1, -1 do
-			local entry = tipentries[index]
-			local frame, window = entry.frame, entry.section.window
-			if not frame.Parent then
-				table.remove(tipentries, index) -- its extension was unloaded
-			elseif isinside(frame, position) and isshown(frame, window.frame) then
-				-- it could be scrolled out of view
-				local scroll = frame:FindFirstAncestorOfClass("ScrollingFrame")
-				if (not scroll or isinside(scroll, position)) and not iscovered(window, frame, position) then
-					return entry
+		for section, list in tipentries do
+			local body, window = section.body, section.window
+			if not body.Parent then
+				tipentries[section] = nil -- its extension was unloaded
+			elseif isinside(body, position) and isshown(body, window.frame) then
+				for _, entry in list do
+					local frame = entry.frame
+					if isinside(frame, position) and isshown(frame, window.frame) then
+						-- it could be scrolled out of view
+						local scroll = frame:FindFirstAncestorOfClass("ScrollingFrame")
+						local isvisible = not scroll or isinside(scroll, position)
+						local hastip = entry.tooltip or entry.isrisky or iscut(entry)
+						if hastip and isvisible and not iscovered(window, frame, position) then
+							return entry
+						end
+					end
 				end
 			end
 		end
@@ -5242,10 +5256,12 @@ do
 			frame = frame,
 			tooltip = options.tooltip,
 			isrisky = options.risky == true,
+			label = label and label.TextTruncate ~= Enum.TextTruncate.None and label or nil,
 		}
 		library.entries[#library.entries + 1] = entry
-		if entry.tooltip or entry.isrisky then
-			tipentries[#tipentries + 1] = entry
+		if entry.tooltip or entry.isrisky or entry.label then
+			tipentries[section] = tipentries[section] or {}
+			table.insert(tipentries[section], entry)
 		end
 		if entry.isrisky and label then
 			library.riskylabels[label] = true
@@ -7831,7 +7847,7 @@ do
 	end
 end
 
--- options are title, accenttitle, build, size, minsize, maxsize, resizable, horizontal, mobile, search and welcome
+-- options are title, accenttitle, build, minsize, maxsize, resizable, horizontal, mobile, search and welcome
 -- search = false leaves the search out, welcome is the text of the first message or false for none
 -- a horizontal window has its tabs beside the title instead of in a sidebar, phones and tablets use that
 function library:window(options)
@@ -7845,7 +7861,8 @@ function library:window(options)
 
 	local minsize = options.minsize or Vector2.new(360, 260)
 	local maxsize = options.maxsize or Vector2.new(1000, 800)
-	local size = (options.size or Vector2.new(560, 480)):Max(minsize):Min(maxsize)
+	-- every script starts at the same size
+	local size = Vector2.new(500, 400):Max(minsize):Min(maxsize)
 	local viewport = workspace.CurrentCamera.ViewportSize
 
 	local position = Vector2.new(
