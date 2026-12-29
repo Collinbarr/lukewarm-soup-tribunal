@@ -480,6 +480,7 @@ local scrollfade = 0.25
 local fieldpadding = 5 -- space beside the text in a field or list
 local rowslide = 10 -- how far list rows move while they fade in or out
 local listrows = 4 -- how many items a list shows before it scrolls
+local glidespeed = 16 -- how fast its rows follow the scrolling
 local dropdownrows = 6
 local patternsize = 512 -- the same size as the image
 local patterntransparency = 0.91
@@ -2481,24 +2482,68 @@ function choiceclass:show(parent)
 		Parent = parent,
 	})
 
-	-- only whole rows are shown, so none is ever cut off
-	-- the rows move against the scrolling until the first one is at the top
+	-- the rows glide to where it's scrolled to and always stop with a whole one at the top
+	-- they move against the scrolling to do that, and the edges fade while a row is only partly inside
 	local rowholder = create("Frame", {
 		Name = "rows",
 		BackgroundTransparency = 1,
 		Size = UDim2.fromScale(1, 1),
 		Parent = scroll,
 	})
-	local function snaprows()
-		local y = scroll.CanvasPosition.Y
-		rowholder.Position = UDim2.fromOffset(0, y - math.round(y / rowheight) * rowheight)
+	local fades = {}
+	for index, place in { 0, 1 } do
+		fades[index] = create("Frame", {
+			Name = "fade",
+			AnchorPoint = Vector2.new(0, place),
+			BackgroundColor3 = "rowdark",
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Size = UDim2.new(1, -1, 0, rowheight), -- the scroll bar stays visible
+			ZIndex = 2,
+			Parent = parent,
+		})
+		create("UIGradient", {
+			Rotation = 90,
+			Transparency = NumberSequence.new(place, 1 - place),
+			Parent = fades[index],
+		})
+	end
+
+	local shown, gliding = 0, nil -- how far the rows are scrolled, and the connection that moves them
+	local function placerows(goal)
+		rowholder.Position = UDim2.fromOffset(0, scroll.CanvasPosition.Y - math.round(shown))
+		local transparency = 1 - math.min(math.abs(goal - shown) / (rowheight / 2), 1)
+		for _, fade in fades do
+			fade.BackgroundTransparency = transparency
+		end
+	end
+	local function getgoal()
+		return math.round(scroll.CanvasPosition.Y / rowheight) * rowheight
+	end
+	local function glide(passed)
+		local goal = getgoal()
+		shown = goal + (shown - goal) * math.exp(-glidespeed * passed)
+		if math.abs(goal - shown) < 0.5 then
+			shown = goal
+			disconnect(gliding)
+			gliding = nil
+		end
+		placerows(goal)
+	end
+	local function follow()
+		local goal = getgoal()
+		if goal ~= shown and not gliding then
+			gliding = connect(runservice.RenderStepped, glide)
+		end
+		placerows(goal)
 	end
 	local function fitrows()
-		local count = math.max(math.floor(parent.AbsoluteSize.Y / rowheight), 1)
-		scroll.Size = UDim2.new(1, 0, 0, count * rowheight)
-		snaprows()
+		local height = math.max(math.floor(parent.AbsoluteSize.Y / rowheight), 1) * rowheight
+		scroll.Size = UDim2.new(1, 0, 0, height)
+		fades[2].Position = UDim2.fromOffset(0, height)
+		follow()
 	end
-	connect(scroll:GetPropertyChangedSignal("CanvasPosition"), snaprows)
+	connect(scroll:GetPropertyChangedSignal("CanvasPosition"), follow)
 	connect(parent:GetPropertyChangedSignal("AbsoluteSize"), fitrows)
 	fitrows()
 
