@@ -4459,6 +4459,7 @@ do
 		end
 		return create("ImageLabel", { ImageContent = Content.fromObject(image), Parent = keeper })
 	end
+	library.keepdrawn = keepdrawn
 
 	local function stop(shader)
 		local index = table.find(running, shader)
@@ -6647,6 +6648,464 @@ do
 
 		hotkeyhooks[#hotkeyhooks + 1] = overlay.update
 		overlay.update()
+		updatevisibility()
+		return overlay
+	end
+
+	local radarheight = 2500 -- how far above you the map is seen from, the sky's haze hides it from further away
+	local terrainpixels = 128 -- the size of the terrain picture
+
+	-- an arrow that points up, white with a dark edge
+	local function drawarrow(size)
+		local pixels = buffer.create(size * size * 4)
+		local function getdistance(x, y, x1, y1, x2, y2) -- to a line, positive on its left side
+			local dx, dy = x2 - x1, y2 - y1
+			return (dx * (y - y1) - dy * (x - x1)) / math.sqrt(dx * dx + dy * dy)
+		end
+		for y = 0, size - 1 do
+			for x = 0, size - 1 do
+				local side, down = math.abs((x + 0.5) / size - 0.5), (y + 0.5) / size
+				local outer = getdistance(side, down, 0, 0.04, 0.4, 0.94)
+				local lower = getdistance(side, down, 0.4, 0.94, 0, 0.74)
+				local inside = math.min(outer, lower) * size
+				local index = (y * size + x) * 4
+				local shade = math.clamp(inside - size * 0.07, 0, 1) * 255
+				buffer.writeu8(pixels, index, shade)
+				buffer.writeu8(pixels, index + 1, shade)
+				buffer.writeu8(pixels, index + 2, shade)
+				buffer.writeu8(pixels, index + 3, math.clamp(inside + 0.5, 0, 1) * 255)
+			end
+		end
+		return pixels
+	end
+
+	-- the map from above with you in the middle, up is always north and only your arrow turns
+	-- it's made from copies of the parts around you, so it looks the same as the real map
+	-- options are size in pixels, range in studs from the middle to the side, getself and getplayers
+	function library:radar(options)
+		options = options or {}
+		local players = cloneref(game:GetService("Players"))
+		local assetservice = cloneref(game:GetService("AssetService"))
+		local localplayer = players.LocalPlayer
+		local size, range = 200, 150
+		local overlay = createoverlay("radar", Vector2.new(10, 70), size, size, { "map", "players" })
+		overlay.content.Active = false
+
+		local map = create("Frame", {
+			Name = "map",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			BackgroundTransparency = 1,
+			Parent = overlay.content,
+		})
+		local camera = create("Camera", {})
+		map.ZIndex = 2
+		-- terrain is under the parts, and over the ones it covers
+		local terrainlayers = {}
+		for index, zindex in { 1, 3 } do
+			local label = create("ImageLabel", {
+				Name = "terrain",
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				BackgroundTransparency = 1,
+				ZIndex = zindex,
+				Parent = overlay.content,
+			})
+			terrainlayers[index] = { label = label, pixels = buffer.create(terrainpixels * terrainpixels * 4) }
+		end
+		local view = create("ViewportFrame", {
+			Name = "view",
+			Ambient = Color3.fromRGB(150, 150, 150),
+			BackgroundTransparency = 1,
+			CurrentCamera = camera,
+			LightColor = Color3.fromRGB(140, 140, 140),
+			LightDirection = Vector3.new(-0.4, -1, -0.3),
+			Size = UDim2.fromScale(1, 1),
+			Parent = map,
+		})
+		camera.Parent = view
+
+		local images = {}
+		local function createimage(imagesize, label)
+			local iscreated, image = pcall(function()
+				return assetservice:CreateEditableImage({ Size = imagesize })
+			end)
+			if iscreated and image then
+				images[#images + 1] = image
+				library.keepdrawn(image)
+				label.ImageContent = Content.fromObject(image)
+				return image
+			end
+			return nil
+		end
+
+		local arrow = create("ImageLabel", {
+			Name = "arrow",
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			BackgroundTransparency = 1,
+			ImageColor3 = "text",
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(16, 16),
+			ZIndex = 5,
+			Parent = overlay.content,
+		})
+		local arrowimage = createimage(Vector2.new(64, 64), arrow)
+		if arrowimage then
+			arrowimage:WritePixelsBuffer(Vector2.zero, Vector2.new(64, 64), drawarrow(64))
+		else
+			arrow.Size = UDim2.fromOffset(6, 6) -- a square is better than nothing
+			arrow.BackgroundTransparency = 0
+			paint(arrow, "BackgroundColor3", "text")
+		end
+
+		-- the map is twice as big as the radar and only moves, it's drawn again when you get close to its side
+		local center = nil -- where the middle of the map is
+		local records, bypart = {}, {} -- every part in the game, and its copy if it's close enough
+		local cursor, isloaded = 1, false
+		local terrain = {} -- row is the one that's being drawn, center is where the finished picture belongs
+
+		local function getscale()
+			return size / 2 / range -- pixels per stud
+		end
+
+		local function addpart(part)
+			if part:IsA("BasePart") and not part:IsA("Terrain") and not bypart[part] then
+				local record = { part = part }
+				records[#records + 1] = record
+				bypart[part] = record
+			end
+		end
+
+		local function dropcopy(record)
+			if record.copy then
+				record.copy:Destroy()
+				record.copy = nil
+			end
+		end
+
+		-- swept away the next time it's looked at
+		local function removepart(part)
+			local record = bypart[part]
+			if record then
+				bypart[part] = nil
+				record.isgone = true
+				dropcopy(record)
+			end
+		end
+
+		-- characters and what's in your hands move all the time, they aren't part of the map
+		local function ismap(part)
+			local parent = part.Parent
+			while parent and parent ~= game do
+				if parent:IsA("Camera") or parent:IsA("Model") and parent:FindFirstChildOfClass("Humanoid") then
+					return false
+				end
+				parent = parent.Parent
+			end
+			return true
+		end
+
+		-- only what you can see of it, without scripts, sounds or tags the game could react to
+		local function copypart(part)
+			local iscopied, copy = pcall(part.Clone, part)
+			if not iscopied or not copy then
+				return nil
+			end
+			for _, child in copy:GetDescendants() do
+				if not (child:IsA("DataModelMesh") or child:IsA("Decal") or child:IsA("SurfaceAppearance")) then
+					child:Destroy()
+				end
+			end
+			for _, tag in copy:GetTags() do
+				copy:RemoveTag(tag)
+			end
+			copy.Anchored = true
+			copy.Parent = view
+			return copy
+		end
+
+		-- keeps the copy of one part up to date, returns false when it's not needed anymore
+		local function checkpart(record)
+			local part = record.part
+			if record.isgone then
+				return false
+			end
+			local cframe, partsize, transparency = part.CFrame, part.Size, part.Transparency
+			local length = partsize.Magnitude
+			local offset = cframe.Position - center
+			-- half a map further than what's drawn, so it's ready before you get there
+			local isneeded = math.max(math.abs(offset.X), math.abs(offset.Z)) - length / 2 < range * 3
+				and length * getscale() > 1
+				and (transparency < 1 or part:FindFirstChildWhichIsA("Decal") ~= nil)
+			if not isneeded then
+				dropcopy(record)
+				return true
+			end
+
+			local copy, color = record.copy, part.Color
+			if not copy then
+				if record.isbroken then
+					return true
+				elseif not ismap(part) then
+					bypart[part] = nil
+					return false
+				end
+				record.copy = copypart(part)
+				record.isbroken = record.copy == nil
+			elseif record.cframe ~= cframe or record.size ~= partsize then
+				copy.Size = partsize
+				copy.CFrame = cframe
+			end
+			copy = record.copy
+			if copy and (record.color ~= color or record.transparency ~= transparency) then
+				copy.Color = color
+				copy.Transparency = transparency
+			end
+			record.cframe, record.size, record.color, record.transparency = cframe, partsize, color, transparency
+			return true
+		end
+
+		-- goes through a few parts each frame, so it never makes the game slower
+		local function sweep(seconds)
+			local started, count = os.clock(), 0
+			while count < #records and os.clock() - started < seconds do
+				if cursor > #records then
+					cursor, isloaded = 1, true
+				end
+				if checkpart(records[cursor]) then
+					cursor = cursor + 1
+				else
+					records[cursor] = records[#records]
+					records[#records] = nil
+				end
+				count = count + 1
+			end
+			if cursor > #records then
+				cursor, isloaded = 1, true
+			end
+		end
+
+		-- viewports can't show terrain, so it's drawn as pictures with rays from above
+		local down = Vector3.new(0, -radarheight * 2, 0)
+		local groundparams, partparams = RaycastParams.new(), RaycastParams.new()
+		groundparams.FilterType = Enum.RaycastFilterType.Include
+		groundparams.FilterDescendantsInstances = { workspace.Terrain }
+		groundparams.IgnoreWater = false
+		partparams.FilterDescendantsInstances = { workspace.Terrain }
+
+		-- if the highest part you can see there is under the terrain
+		local function iscovering(origin, ground)
+			for _ = 1, 6 do
+				local result = workspace:Raycast(origin, down, partparams)
+				if not result or result.Position.Y > ground.Y and result.Instance.Transparency < 1 then
+					return false
+				elseif result.Instance.Transparency < 1 then
+					return true
+				end
+				origin = result.Position - Vector3.new(0, 0.05, 0) -- goes on through invisible ones
+			end
+			return false
+		end
+
+		local function drawterrain(seconds)
+			local ground, started = workspace.Terrain, os.clock()
+			local step = terrain.range * 4 / terrainpixels
+			local under, over = terrainlayers[1].pixels, terrainlayers[2].pixels
+			while terrain.row < terrainpixels and os.clock() - started < seconds do
+				for column = 0, terrainpixels - 1 do
+					local x = (column + 0.5 - terrainpixels / 2) * step
+					local z = (terrain.row + 0.5 - terrainpixels / 2) * step
+					local origin = terrain.nextcenter + Vector3.new(x, radarheight, z)
+					local result = workspace:Raycast(origin, down, groundparams)
+					local index = (terrain.row * terrainpixels + column) * 4
+					local pixel = 0
+					if result then
+						local iswater = result.Material == Enum.Material.Water
+						local color = iswater and ground.WaterColor or ground:GetMaterialColor(result.Material)
+						local light = 0.55 + 0.45 * math.max(result.Normal:Dot(Vector3.new(0.36, 0.89, 0.27)), 0)
+						color = Color3.new(color.R * light, color.G * light, color.B * light)
+						pixel = 0xff000000 + bit32.byteswap(tonumber(color:ToHex(), 16) * 256)
+					end
+					buffer.writeu32(under, index, pixel)
+					buffer.writeu32(over, index, result and iscovering(origin, result.Position) and pixel or 0)
+				end
+				terrain.row = terrain.row + 1
+			end
+
+			if terrain.row >= terrainpixels then
+				terrain.row = nil
+				terrain.center, terrain.drawnrange = terrain.nextcenter, terrain.range
+				local imagesize = Vector2.one * terrainpixels
+				for _, layer in terrainlayers do
+					layer.image = layer.image or createimage(imagesize, layer.label)
+					if layer.image then
+						layer.image:WritePixelsBuffer(Vector2.zero, imagesize, layer.pixels)
+					end
+				end
+			end
+		end
+
+		local function recenter(position)
+			center = position
+			camera.FieldOfView = math.deg(math.atan(range * 2 / radarheight)) * 2
+			camera.CFrame = CFrame.fromMatrix(
+				center + Vector3.new(0, radarheight, 0),
+				Vector3.xAxis,
+				-Vector3.zAxis, -- north is up
+				Vector3.yAxis
+			)
+			terrain.hascells = terrain.hascells or workspace.Terrain:CountCells() > 0
+			if terrain.hascells then
+				terrain.nextcenter, terrain.range, terrain.row = center, range, 0
+			end
+		end
+
+		local function getself()
+			if options.getself then
+				return options.getself()
+			end
+			local character = localplayer.Character
+			local root = character and (character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart)
+			return root and root.CFrame
+		end
+
+		local function getplayers()
+			if options.getplayers then
+				return options.getplayers()
+			end
+			local list = {}
+			for _, player in players:GetPlayers() do
+				local character = player ~= localplayer and player.Character
+				local root = character and character:FindFirstChild("HumanoidRootPart")
+				local humanoid = root and character:FindFirstChildOfClass("Humanoid")
+				if humanoid and humanoid.Health > 0 then
+					local isteammate = player.Team ~= nil and player.Team == localplayer.Team
+					list[#list + 1] = { position = root.Position, isteammate = isteammate }
+				end
+			end
+			return list
+		end
+
+		local dots = {}
+		local function updatedots(position)
+			local count = 0
+			if table.find(overlay.parts, "players") then
+				for _, player in getplayers() do
+					local offset = player.position - position
+					if math.max(math.abs(offset.X), math.abs(offset.Z)) < range then
+						count = count + 1
+						local dot = dots[count]
+						if not dot then
+							dot = create("Frame", {
+								Name = "player",
+								AnchorPoint = Vector2.new(0.5, 0.5),
+								BorderSizePixel = 0,
+								Size = UDim2.fromOffset(6, 6),
+								ZIndex = 4,
+								Parent = overlay.content,
+							})
+							create("UICorner", { CornerRadius = UDim.new(0.5, 0), Parent = dot })
+							create("UIStroke", { Color = Color3.new(0, 0, 0), Transparency = 0.3, Parent = dot })
+							dots[count] = dot
+						end
+						dot.BackgroundColor3 = player.color or library.theme[player.isteammate and "accent" or "risky"]
+						local x, y = math.round(offset.X * getscale()), math.round(offset.Z * getscale())
+						dot.Position = UDim2.new(0.5, x, 0.5, y)
+						dot.Visible = true
+					end
+				end
+			end
+			for index = count + 1, #dots do
+				dots[index].Visible = false
+			end
+		end
+
+		-- puts something that's centered on a place in the game where it belongs on the radar
+		local function place(object, middle, position)
+			local offset = (middle - position) * getscale()
+			object.Position = UDim2.new(0.5, math.round(offset.X), 0.5, math.round(offset.Z))
+		end
+
+		local function update()
+			if not overlay.gui.Enabled then
+				return
+			end
+			local cframe = getself() or workspace.CurrentCamera.CFrame
+			local position, look = cframe.Position, cframe.LookVector
+			if math.abs(look.X) + math.abs(look.Z) > 0.01 then
+				arrow.Rotation = math.deg(math.atan2(look.X, -look.Z))
+			end
+
+			local isshown = table.find(overlay.parts, "map") ~= nil
+			map.Visible = isshown
+			for _, layer in terrainlayers do
+				layer.label.Visible = isshown and terrain.center ~= nil
+			end
+			if isshown then
+				local offset = center and position - center
+				if
+					not offset
+					or math.max(math.abs(offset.X), math.abs(offset.Z)) > range * 0.8
+					or math.abs(offset.Y) > 50
+				then
+					recenter(position)
+				end
+				sweep(isloaded and 0.0004 or 0.004)
+				if terrain.row then
+					drawterrain(0.001)
+				end
+				place(map, center, position)
+				if terrain.center then
+					local pixels = math.round(terrain.drawnrange * 4 * getscale())
+					for _, layer in terrainlayers do
+						place(layer.label, terrain.center, position)
+						layer.label.Size = UDim2.fromOffset(pixels, pixels)
+					end
+				end
+			end
+			updatedots(position)
+		end
+
+		-- how many studs it shows from the middle to the side
+		function overlay:setrange(studs)
+			range = math.clamp(studs, 25, 600)
+			self.range = range
+			center = nil
+		end
+
+		-- how many pixels wide and high it is
+		function overlay:setsize(pixels)
+			size = math.clamp(math.round(pixels), 100, 500)
+			snapspring(self.width, size + 4) -- 4 for the borders
+			snapspring(self.height, size + 4 + accentheight)
+			self:resize()
+			self:setposition(self.position.X, self.position.Y)
+			map.Size = UDim2.fromOffset(size * 2, size * 2)
+			center = nil
+		end
+
+		function overlay.update() end
+		function overlay.draw() end
+
+		for _, instance in workspace:GetDescendants() do
+			addpart(instance)
+		end
+		connect(workspace.DescendantAdded, function(instance)
+			addpart(instance)
+			if instance:IsA("Humanoid") and instance.Parent then -- its parts can come before it
+				for _, part in instance.Parent:GetDescendants() do
+					removepart(part)
+				end
+			end
+		end)
+		connect(workspace.DescendantRemoving, removepart)
+		connect(runservice.RenderStepped, update)
+		library:onunload(function()
+			for _, image in images do
+				image:Destroy()
+			end
+		end)
+
+		overlay:setrange(options.range or range)
+		overlay:setsize(options.size or size)
 		updatevisibility()
 		return overlay
 	end

@@ -241,6 +241,8 @@ local uisettings = configs:subtab("ui settings")
 -- these stay on the screen when the ui is closed, drag them while it's open
 local watermark = library:watermark({ title = "spectral", accenttitle = "scripts" })
 local hotkeylist = library:hotkeylist()
+-- the real map from above, up is always north and only your arrow turns
+local radar = library:radar({ size = 200, range = 150 })
 
 -- messages in the bottom right corner, new ones push the others up
 local notifycount = 0
@@ -284,9 +286,35 @@ local function addsettings(name, overlay)
 			overlay:setopacity(value)
 		end,
 	})
+	return section
 end
 
 addsettings("watermark", watermark)
 addsettings("hotkey list", hotkeylist)
+
+local radarsection = addsettings("radar", radar)
+radarsection:slider({
+	name = "size",
+	min = 100,
+	max = 500,
+	step = 10,
+	default = 200,
+	suffix = "px",
+	callback = function(value)
+		radar:setsize(value)
+	end,
+})
+radarsection:slider({
+	name = "range",
+	tooltip = "how far it shows from you to its side",
+	min = 25,
+	max = 600,
+	step = 25,
+	default = 150,
+	suffix = " studs",
+	callback = function(value)
+		radar:setrange(value)
+	end,
+})
 
 -- library:unload() removes everything
