@@ -7862,7 +7862,7 @@ function library:window(options)
 	local minsize = options.minsize or Vector2.new(360, 260)
 	local maxsize = options.maxsize or Vector2.new(1000, 800)
 	-- every script starts at the same size
-	local size = Vector2.new(500, 400):Max(minsize):Min(maxsize)
+	local size = Vector2.new(560, 440):Max(minsize):Min(maxsize)
 	local viewport = workspace.CurrentCamera.ViewportSize
 
 	local position = Vector2.new(
