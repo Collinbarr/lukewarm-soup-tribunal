@@ -2481,13 +2481,34 @@ function choiceclass:show(parent)
 		Parent = parent,
 	})
 
+	-- only whole rows are shown, so none is ever cut off
+	-- the rows move against the scrolling until the first one is at the top
+	local rowholder = create("Frame", {
+		Name = "rows",
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+		Parent = scroll,
+	})
+	local function snaprows()
+		local y = scroll.CanvasPosition.Y
+		rowholder.Position = UDim2.fromOffset(0, y - math.round(y / rowheight) * rowheight)
+	end
+	local function fitrows()
+		local count = math.max(math.floor(parent.AbsoluteSize.Y / rowheight), 1)
+		scroll.Size = UDim2.new(1, 0, 0, count * rowheight)
+		snaprows()
+	end
+	connect(scroll:GetPropertyChangedSignal("CanvasPosition"), snaprows)
+	connect(parent:GetPropertyChangedSignal("AbsoluteSize"), fitrows)
+	fitrows()
+
 	function choice.createrow()
 		local frame = create("Frame", {
 			Name = "item",
 			Active = true,
 			BorderSizePixel = 0,
 			Size = UDim2.new(1, 0, 0, rowheight),
-			Parent = scroll,
+			Parent = rowholder,
 		})
 		local label = createlabel(frame, "", "textdim")
 		label.Position = UDim2.fromOffset(fieldpadding + 2, -1)
