@@ -30,7 +30,8 @@ local library = {
 	togglekey = Enum.KeyCode.RightControl,
 	builds = { "developer", "free", "premium" }, -- what the build in the top right can be
 	build = "developer", -- change it with setbuild
-	buildlabels = {}, -- functions that show the new one when it changes
+	uid = "0", -- who runs the script, next to the build, change it with setuid
+	infolabels = {}, -- functions that show the new uid and build when they change
 	overlays = {},
 	notifications = {}, -- the ones on the screen, oldest first
 	ismenuopen = guiservice.MenuIsOpen, -- roblox's escape menu, everything hides while it's open
@@ -6290,17 +6291,14 @@ local function createpanel(order, position, size, glintwidth, glow, shinepart)
 end
 
 -- puts text with its second half in the accent color on a label, and keeps it up to date with the theme
--- secondhalf can be a function that returns the text, calling what this returns shows it again
 local function setaccenttext(label, firsthalf, secondhalf)
 	label.RichText = true
 	local function update()
 		local accent = library.theme.accent:ToHex()
-		local second = type(secondhalf) == "function" and secondhalf() or secondhalf
-		label.Text = string.format('%s<font color="#%s">%s</font>', firsthalf, accent, second)
+		label.Text = string.format('%s<font color="#%s">%s</font>', firsthalf, accent, secondhalf)
 	end
 	update()
 	themehooks[#themehooks + 1] = update
-	return update
 end
 
 -- changes the build in the menu and the watermark, it's one of library.builds
@@ -6311,17 +6309,35 @@ function library:setbuild(build)
 		return false
 	end
 	library.build = build
-	for _, update in library.buildlabels do
+	for _, update in library.infolabels do
 		update()
 	end
 	return true
 end
 
-function library.addbuildlabel(label, build)
-	library:setbuild(build)
-	library.buildlabels[#library.buildlabels + 1] = setaccenttext(label, "build ~ ", function()
-		return library.build
-	end)
+-- changes the uid in the menu and the watermark, anything that isn't a whole number makes it 0
+-- it's text because long ones, like the ids of discord, don't fit in a number
+function library:setuid(uid)
+	local text = type(uid) == "number" and string.format("%d", uid) or tostring(uid)
+	library.uid = string.match(text, "^%d+$") or "0"
+	for _, update in library.infolabels do
+		update()
+	end
+end
+
+-- shows "uid : 0 / build : developer" on a label and keeps it up to date, names are the ones it has
+function library.addinfolabel(label, names)
+	label.RichText = true
+	local function update()
+		local accent, texts = library.theme.accent:ToHex(), {}
+		for index, name in names do
+			texts[index] = string.format('%s : <font color="#%s">%s</font>', name, accent, library[name])
+		end
+		label.Text = table.concat(texts, " / ")
+	end
+	update()
+	themehooks[#themehooks + 1] = update
+	library.infolabels[#library.infolabels + 1] = update
 end
 
 -- shows or hides everything that should be
@@ -6375,7 +6391,7 @@ end)
 
 do
 	local watermarkheight = 26
-	local watermarkgap = 13 -- space between the parts, with a line in the middle
+	local watermarkgap = 15 -- space between the parts, with a slash in the middle
 	local listwidth = 180
 	local listheader = 26 -- the height of the hotkey overlay when nothing is active
 	local springspeed = 22
@@ -6620,13 +6636,13 @@ do
 		return isfound and ping or 0
 	end
 
-	-- shows the title, build, fps, ping and time at the top of the screen
+	-- shows the title, uid, build, fps, ping and time at the top of the screen
 	-- options are title, accenttitle and build, see overlayclass for what it can do
 	function library:watermark(options)
 		options = options or {}
 		local viewport = workspace.CurrentCamera.ViewportSize
 		local position = Vector2.new((viewport.X - 200) / 2, 10)
-		local allparts = { "title", "build", "fps", "ping", "time" }
+		local allparts = { "title", "uid", "build", "fps", "ping", "time" }
 		local overlay = createoverlay("watermark", position, 200, watermarkheight, allparts)
 		if viewport.X < 700 then
 			overlay.parts = { "title", "fps" } -- all of it doesn't fit on a phone
@@ -6645,7 +6661,7 @@ do
 					x = x + part.width + watermarkgap
 				end
 				overlay:setgoal(part.alpha, isvisible and 1 or 0)
-				overlay:setgoal(part.linealpha, isvisible and count > 0 and 1 or 0)
+				overlay:setgoal(part.slashalpha, isvisible and count > 0 and 1 or 0)
 				count = count + (isvisible and 1 or 0)
 			end
 
@@ -6662,7 +6678,7 @@ do
 			for _, part in parts do
 				part.frame.Visible = part.alpha.value > 0.01
 				part.frame.Position = UDim2.fromOffset(math.round(part.x.value), -1)
-				part.line.BackgroundTransparency = 1 - part.linealpha.value * 0.45
+				setlabelalpha(part.slash, part.slashalpha.value)
 				setlabelalpha(part.label, part.alpha.value)
 			end
 		end
@@ -6674,23 +6690,22 @@ do
 				Size = UDim2.new(0, 400, 1, 0),
 				Parent = overlay.content,
 			})
+			local slash = createlabel(frame, "/", "textdim")
+			slash.Name = "slash"
+			slash.Position = UDim2.fromOffset(-watermarkgap, 0)
+			slash.Size = UDim2.new(0, watermarkgap, 1, 0)
+			slash.TextXAlignment = Enum.TextXAlignment.Center
+
 			local part = {
 				name = name,
 				frame = frame,
 				label = createlabel(frame, "", "textdim"),
-				line = create("Frame", {
-					Name = "line",
-					BackgroundColor3 = "textdim",
-					BorderSizePixel = 0,
-					Position = UDim2.new(0, -7, 0.5, -5),
-					Size = UDim2.fromOffset(1, 12),
-					Parent = frame,
-				}),
+				slash = slash,
 				width = 0,
 				extratime = 0,
 				x = overlay:addspring(edge),
 				alpha = overlay:addspring(0, fadespeed),
-				linealpha = overlay:addspring(0, fadespeed),
+				slashalpha = overlay:addspring(0, fadespeed),
 			}
 			parts[#parts + 1] = part
 			partsbyname[name] = part
@@ -6708,7 +6723,9 @@ do
 		title.FontFace = library.boldfont
 		paint(title, "TextColor3", "text")
 		setaccenttext(title, options.title or "spectral", options.accenttitle or "scripts")
-		library.addbuildlabel(partsbyname.build.label, options.build)
+		library:setbuild(options.build)
+		library.addinfolabel(partsbyname.uid.label, { "uid" })
+		library.addinfolabel(partsbyname.build.label, { "build" })
 
 		local function settext(name, text)
 			local part = partsbyname[name]
@@ -6725,7 +6742,7 @@ do
 
 		local function updatetexts(fps)
 			-- these stay the same, but they get wider when the font finishes loading
-			for _, name in { "title", "build" } do
+			for _, name in { "title", "uid", "build" } do
 				settext(name, partsbyname[name].label.Text)
 			end
 			settext("fps", string.format("%d fps", fps))
@@ -8296,16 +8313,23 @@ function library:window(options)
 	title.Size = UDim2.fromOffset(0, header)
 	createtextshine(title, firsthalf .. secondhalf)
 
-	local build = createlabel(surface, "", "textdim")
-	build.Name = "build"
-	build.Position = UDim2.fromOffset(edge, accentheight)
-	build.RichText = true
-	build.Size = UDim2.new(1, -edge * 2, 0, headerheight)
-	build.TextXAlignment = Enum.TextXAlignment.Right
-	build.Visible = not ishorizontal -- the tabs are there
+	-- the uid and build on the right, they're cut off when a small window has no space for them beside the title
+	local info = createlabel(surface, "", "textdim")
+	info.Name = "info"
+	info.TextTruncate = Enum.TextTruncate.AtEnd
+	info.TextXAlignment = Enum.TextXAlignment.Right
+	info.Visible = not ishorizontal -- the tabs are there
+	local function placeinfo()
+		local left = edge * 2 + math.ceil(title.TextBounds.X)
+		info.Position = UDim2.fromOffset(left, accentheight)
+		info.Size = UDim2.new(1, -left - edge, 0, headerheight)
+	end
+	library.onbounds(title, placeinfo)
 
 	setaccenttext(title, firsthalf, secondhalf)
-	library.addbuildlabel(build, options.build)
+	placeinfo()
+	library:setbuild(options.build)
+	library.addinfolabel(info, { "uid", "build" })
 
 	local panel = createlayer(surface, "border", edge, accentheight + header, edge, edge)
 	local background = createlayer(createlayer(panel, "outline", 1), "surface", 1)
@@ -10895,7 +10919,7 @@ function library:unload()
 	table.clear(library.options)
 	table.clear(library.defaults)
 	table.clear(library.entries)
-	table.clear(library.buildlabels)
+	table.clear(library.infolabels)
 	table.clear(library.riskylabels)
 	table.clear(library.extensions)
 	table.clear(library.scopes)

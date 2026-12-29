@@ -3,10 +3,13 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/Collinbarr/lukewarm-s
 local library = getgenv().library
 local players = cloneref(game:GetService("Players"))
 
+-- the uid next to the build, luavmp fills in who the script is for and without it this is 0
+library:setuid(LVP_DSUSERID)
+
 local window = library:window({
 	title = "spectral",
 	accenttitle = "scripts", -- shown in the accent color
-	build = "developer", -- in the top right, "developer", "free" or "premium"
+	build = "developer", -- in the top right next to the uid, "developer", "free" or "premium"
 	minsize = Vector2.new(360, 260), -- drag the bottom right corner to resize it
 	maxsize = Vector2.new(1000, 800),
 })
