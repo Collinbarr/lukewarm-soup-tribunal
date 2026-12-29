@@ -209,10 +209,11 @@ local library = {
 	patternenabled = false,
 	panels = {}, -- windows beside the main one, like the script editor
 	bars = {}, -- the gradients on the lines on top of windows, see setbar
-	-- what each game's folder is called, by place id
+	-- what each game's folder is called, by place id or by game id for games with many places
 	games = {
 		[123974602339071] = "just a baseplate",
 		[72920620366355] = "operation one",
+		[7633926880] = "bloxstrike",
 	},
 }
 
@@ -286,7 +287,7 @@ local blinktween = TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirecti
 
 local folders = { mainfolder, assetfolder, themefolder, gamesfolder, library.imagefolder }
 
-local gamename = library.games[game.PlaceId]
+local gamename = library.games[game.PlaceId] or library.games[game.GameId]
 local configfolder -- stays nil in games that don't have a folder
 if gamename then
 	local gamefolder = gamesfolder .. "/" .. gamename
@@ -2173,6 +2174,11 @@ local function createmenu(window, row, items, update, canopen)
 		end
 	end)
 	return popup, choice
+end
+
+-- puts the rows under each other again, for scripts that hide or add rows themselves
+function sectionclass:layout()
+	layoutsection(self)
 end
 
 -- makes the section as tall as the page, with the field that was added last taking up what's left
@@ -6325,6 +6331,21 @@ do
 			overlay.shouldsnap = false
 		end)
 		return overlay
+	end
+
+	-- an empty overlay for a script's own list or stats, put instances in panel.content
+	-- options are name, position, width and height, panel:setsize(width, height) slides it to another size
+	function library:panel(options)
+		local width, height = options.width or 200, options.height or 100
+		local panel = createoverlay(options.name, options.position or Vector2.new(10, 200), width, height, {})
+		function panel.update() end
+		function panel.draw() end
+
+		function panel:setsize(newwidth, newheight)
+			self:setgoal(self.width, newwidth)
+			self:setgoal(self.height, newheight)
+		end
+		return panel
 	end
 
 	connect(runservice.RenderStepped, function(delta)

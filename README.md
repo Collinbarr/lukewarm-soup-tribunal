@@ -87,6 +87,7 @@ the default doesn't run the callback. give an option `save = false` to leave it 
 - phones and tablets get a small box with a button to hide the ui and one to lock it. `library:mobilebuttons()` shows it on a computer too and returns it, it has the same functions as the overlays below with the parts `hide` and `lock`. `library:window({ mobile = false })` leaves it out, and `library.ismobile` tells if it's a phone or tablet
 - `library:setshine(false)` turns off the moving shine, `library:setshineparts({ "accent bar", "title", "groupboxes", "overlays", "notifications" })` chooses what has it
 - `library:watermark({ title, accenttitle, build })` shows the title, build, fps, ping and time, `library:hotkeylist()` shows the hotkeys that are active. both stay on the screen when the ui is closed and can be dragged while it's open, configs save where they are
+- `library:panel({ name = "stats", width = 200, height = 100 })` is an empty overlay for your own list or stats. put instances in `panel.content`, and `:setsize(200, 140)` slides it to another size
 - `library:radar({ size = 200, range = 150 })` shows the real map from above with you in the middle. up is always north, marked with an N, and only your arrow turns. `size` is in pixels and `range` is how many studs it shows from you to its side, `:setsize(300)` and `:setrange(250)` change them later
 - the radar copies the parts around you, so it looks the same as the map, and parts that move, change or disappear do the same on it. characters aren't part of the map, players are dots: teammates have the accent color and the others the risky one. inside a building you see its roof
 - games with their own characters can pass `getself`, a function that returns your cframe, and `getplayers`, a function that returns a list of `{ position = vector3, isteammate = false, color = color3 }`, where `color` is optional
@@ -134,7 +135,7 @@ extension:section("other", "right"):slider({ name = "amount", min = 0, max = 10 
 - configs have the theme in them too, and the places of the windows
 - `library:saveconfig(name)`, `library:loadconfig(name)`, `library:deleteconfig(name)` and `library:getconfigs()` do it from a script, and so do `savetheme`, `loadtheme`, `deletetheme` and `getthemes`
 - configs save every option by where it is, like `combat/general/main/option one`, so renaming or moving an option forgets its saved value. give an option `save = false` to leave it out
-- `library.games` in library.lua has the folder name of each game by place id, configs only work in games listed there
+- `library.games` in library.lua has the folder name of each game by place id, or by game id for games with many places. configs only work in games listed there
 
 ```
 SpectralScripts
