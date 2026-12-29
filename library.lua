@@ -5710,6 +5710,7 @@ function toggleclass:settings(options)
 
 	return popup.section
 end
+labelclass.settings = toggleclass.settings
 
 local tabclass = {}
 tabclass.__index = tabclass
