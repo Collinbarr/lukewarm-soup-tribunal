@@ -720,6 +720,9 @@ local function makedraggable(window)
 	end
 
 	local function stop()
+		if draginput and window.hold then
+			window:hold(false)
+		end
 		draginput = nil
 		if following then
 			disconnect(following)
@@ -776,6 +779,9 @@ local function makedraggable(window)
 		dragstart = getpointer(input)
 		framestart = frame.AbsolutePosition - gui.AbsolutePosition
 		following = connect(runservice.RenderStepped, follow)
+		if window.hold then
+			window:hold(true)
+		end
 	end)
 
 	connect(userinputservice.InputEnded, function(input)
@@ -1004,7 +1010,7 @@ end
 
 local shinefalloff = getfalloff()
 
--- a shine is only made when what it's on is seen for the first time, and stands still while that's hidden
+-- a shine is made when what it's on is seen or the library has nothing else to do, and stands still while that's hidden
 local function updateshine(shine)
 	local parent = shine.parent
 	local isenabled = library.shineenabled and table.find(library.shineparts, shine.part) ~= nil
@@ -1027,6 +1033,18 @@ local function updateshine(shine)
 			end
 		end
 	end
+end
+
+-- makes one that wasn't seen yet, so the first time a page is opened isn't slower. returns false when there are none left
+function library.buildshine()
+	for _, shine in library.shines do
+		local isenabled = library.shineenabled and table.find(library.shineparts, shine.part) ~= nil
+		if isenabled and not shine.instance then
+			shine.instance, shine.tweens = shine.build(shine.parent)
+			return true
+		end
+	end
+	return false
 end
 
 function library.updateshines()
@@ -5637,7 +5655,7 @@ function toggleclass:settings(options)
 			Name = "dot",
 			BackgroundColor3 = "textdim",
 			BorderSizePixel = 0,
-			Position = UDim2.fromOffset(3 + (index - 1) * (dotsize + 2), (rowheight - dotsize + 1) / 2),
+			Position = UDim2.fromOffset(3 + (index - 1) * (dotsize + 2), (rowheight - dotsize - 1) / 2),
 			Size = UDim2.fromOffset(dotsize, dotsize),
 			Parent = button,
 		})
@@ -5704,11 +5722,26 @@ local function updatetablabel(tab)
 	end
 end
 
+-- hidden pages wait inside the window, so opening them only has to show them
+-- everything in the window is placed again each time it moves, so they wait in the storage until it's still
+function library.placepage(tab)
+	local isinside = tab.owner.selected == tab or not tab.window.ismoving
+	local parent = isinside and tab.pageparent or tab.window.storage
+	if tab.page.Parent == parent then
+		return false
+	end
+	tab.page.Parent = parent
+	return true
+end
+
 local function updatetab(tab)
 	local isselected = tab.owner.selected == tab
 
 	tab.page.Visible = isselected
-	tab.page.Parent = isselected and tab.pageparent or tab.window.storage
+	if isselected then
+		library.placepage(tab)
+	end
+	tab.window.isplaced = false
 	if tab.subtabarea then
 		tab.subtabarea.Visible = isselected
 	end
@@ -7799,6 +7832,9 @@ do
 			closepopup(target.window or target)
 			isdragged = true
 			update()
+			if target.hold then
+				target:hold(true)
+			end
 
 			local from, start = target.frame.AbsoluteSize, nil
 			local limit = target.gui.AbsolutePosition + target.gui.AbsoluteSize - target.frame.AbsolutePosition
@@ -7809,6 +7845,9 @@ do
 			end, function()
 				isdragged = false
 				update()
+				if target.hold then
+					target:hold(false)
+				end
 			end)
 		end, true)
 	end
@@ -7901,6 +7940,51 @@ do
 			end
 		end
 		self:fit()
+	end
+
+	-- moves one page a frame, so it's never felt. subtabs go out before the tab they're in, and in after it
+	function windowclass:placepages()
+		for _, tab in self.tabs do
+			if not self.ismoving and library.placepage(tab) then
+				return
+			end
+			for _, subtab in tab.tabs do
+				if library.placepage(subtab) then
+					return
+				end
+			end
+			if library.placepage(tab) then
+				return
+			end
+		end
+		self.isplaced = true
+	end
+
+	-- pressing the window puts them all away at once, before it starts to move
+	function windowclass:hold(isheld)
+		self.isheld, self.movedat = isheld, os.clock()
+		if isheld then
+			self.ismoving, self.isplaced = true, false
+			while not self.isplaced do
+				self:placepages()
+			end
+		end
+	end
+
+	function windowclass:step()
+		local position, size = self.frame.AbsolutePosition, self.frame.AbsoluteSize
+		if position ~= self.lastposition or size ~= self.lastsize then
+			self.lastposition, self.lastsize, self.movedat = position, size, os.clock()
+			self.isplaced = self.isplaced and self.ismoving
+			self.ismoving = true
+		elseif self.ismoving and not self.isheld and os.clock() - self.movedat > 0.3 then
+			self.ismoving, self.isplaced = false, false
+		end
+		if not self.isplaced then
+			self:placepages()
+		elseif library.open and not self.ismoving and not self.isready then
+			self.isready = not library.buildshine()
+		end
 	end
 
 	-- locks everything in place, or lets it be moved and resized again
@@ -8362,8 +8446,7 @@ function library:window(options)
 	local coverpattern = createpattern(cover) -- keeps the pattern visible while the cover fades
 	coverpattern.ImageTransparency = 1
 
-	-- pages and popups that aren't shown wait in here. everything inside the window is placed again
-	-- each time it moves, even hidden things, so keeping them out of it makes dragging smooth
+	-- popups that aren't shown wait in here, and pages while the window moves, see library.placepage
 	local storage = create("Frame", {
 		Name = "storage",
 		Size = UDim2.fromOffset(pageholder.AbsoluteSize.X, pageholder.AbsoluteSize.Y),
@@ -8423,6 +8506,9 @@ function library:window(options)
 	window:fit()
 	connect(gui:GetPropertyChangedSignal("AbsoluteSize"), function()
 		window:fit()
+	end)
+	connect(runservice.RenderStepped, function()
+		window:step()
 	end)
 	if library.ismobile and options.mobile ~= false then
 		library:mobilebuttons()
@@ -10602,6 +10688,7 @@ end
 
 		local waited = self.waited
 		self.waited, self.drawnangle = 0, self.angle
+		self.draws = self.draws + 1
 		if not self.ismeasured then
 			self:measure()
 		end
@@ -10723,6 +10810,19 @@ end
 		end
 	end
 
+	-- a preview that was never open is drawn a few times while the panel is hidden, so opening it is quick
+	function panelclass:getnew()
+		if not library.open or not self.window.isplaced or self.window.ismoving then
+			return nil
+		end
+		for _, preview in self.previews do
+			if preview.isvisible and preview.draws < 12 then
+				return preview
+			end
+		end
+		return nil
+	end
+
 	-- runs every frame, shows the preview of the page that's open
 	function panelclass:step(delta)
 		local shown
@@ -10739,6 +10839,7 @@ end
 			library.updatehovers()
 			library.updateshines()
 		end
+		shown = shown or self:getnew()
 		if not shown then
 			return
 		end
@@ -10857,6 +10958,7 @@ end
 			isvisible = true,
 			angle = math.rad(200), -- turned a little to the side
 			waited = 0,
+			draws = 0,
 			shapes = {},
 		}, previewclass)
 		panel.previews[#panel.previews + 1] = preview
