@@ -10811,8 +10811,7 @@ end
 	local panelwidth = 250
 	local minpanel, maxpanel = Vector2.new(170, 220), Vector2.new(500, 800)
 	local panelgap = 8 -- space between the window and the panel
-	local connectiongaps = { gap = panelgap, attached = -1, bridge = 12 } -- attached panels share the line between them
-	local bridgewidth = 96 -- when the panel is under the window, beside it it's as tall as the title
+	local connectiongaps = { gap = panelgap, attached = -1 } -- attached panels share the line between them
 	local snapdistance = 14 -- how close the panel has to be dragged to stick to the window again
 	local fieldofview = 26
 	local modelshare = 0.66 -- how much of the height the model fills until setview is called
@@ -11015,9 +11014,9 @@ end
 		self.isvisible = isvisible
 	end
 
-	-- how the panel is connected to the window: "gap", "attached" or "bridge"
+	-- how the panel is connected to the window: "gap" or "attached"
 	function previewclass:setconnection(connection)
-		assert(connectiongaps[connection], "connection has to be gap, attached or bridge")
+		assert(connectiongaps[connection], "connection has to be gap or attached")
 		self.connection = connection
 		self.panel.gap = connectiongaps[connection]
 	end
@@ -11076,12 +11075,12 @@ end
 		)
 	end
 
-	-- the piece between the window and the panel. it's over the lines along their edges, so they become one shape
-	function panelclass:createbridge()
-		local bridge = {}
+	-- covers the lines between the window and a panel that's attached to it, so they become one shape
+	function panelclass:createseam()
+		local seam = {}
 		for index, color in { "outline", "border", "surface", "accent" } do
-			bridge[color] = create("Frame", {
-				Name = "bridge",
+			seam[color] = create("Frame", {
+				Name = "seam",
 				BackgroundColor3 = color,
 				BorderSizePixel = 0,
 				Visible = false,
@@ -11089,22 +11088,22 @@ end
 				Parent = self.window.frame,
 			})
 		end
-		bridge.gradient = create("UIGradient", { Parent = bridge.accent })
+		seam.gradient = create("UIGradient", { Parent = seam.accent })
 
 		-- the window's shadow would be on top of a panel that's attached to it, so it's cut off on that side
 		-- rest is the part of that side the panel doesn't reach
 		local shadow = self.window.frame.shadow
 		for name, image in { clip = shadow, rest = shadow:Clone() } do
-			bridge[name] = create("Frame", {
+			seam[name] = create("Frame", {
 				Name = "shadowclip",
 				BackgroundTransparency = 1,
 				ClipsDescendants = true,
 				ZIndex = 0,
 				Parent = self.window.frame,
 			})
-			image.Parent = bridge[name]
+			image.Parent = seam[name]
 		end
-		return bridge
+		return seam
 	end
 
 	-- side is where the panel is, without one nothing is connected
@@ -11113,69 +11112,64 @@ end
 		if gap == panelgap then
 			side = nil
 		end
-		local isattached, isunder = gap < 0, side == "under"
+		local isunder = side == "under"
 		local length = isunder and math.min(size.X.Offset, own.X.Offset) or math.min(size.Y.Offset, own.Y.Offset)
-		local iscut, panellength = side ~= nil and isattached, length
 		local colors = library.barcolors
-		local key = `{side} {gap} {length} {size.X.Offset} {size.Y.Offset}`
-		if self.connected == key and self.bridgecolors == colors then
+		local key = `{side} {length} {size.X.Offset} {size.Y.Offset}`
+		if self.connected == key and self.seamcolors == colors then
 			return
 		end
-		self.connected, self.bridgecolors = key, colors
-		if not side and not self.bridge then
+		self.connected, self.seamcolors = key, colors
+		if not side and not self.seam then
 			return
 		end
-		self.bridge = self.bridge or self:createbridge()
+		self.seam = self.seam or self:createseam()
 
-		local bridge, start = self.bridge, 0
-		if not isattached then
-			start = isunder and math.floor((length - bridgewidth) / 2) or 0
-			length = isunder and bridgewidth or accentheight + headerheight + 4
-		end
-		-- inset is how far it is from the sides of the bridge, reach how far it goes over the window and the panel
+		local seam = self.seam
+		-- inset is how far it is from the sides of the seam, reach how far it goes over the window and the panel
 		local function place(part, inset, reach, thickness)
 			local from = side == "left" and -gap - reach or (isunder and size.Y.Offset or size.X.Offset) - reach
 			local across, along = gap + reach * 2, thickness or length - inset * 2
 			part.Visible = side ~= nil
-			part.Position = isunder and UDim2.fromOffset(start + inset, from) or UDim2.fromOffset(from, start + inset)
+			part.Position = isunder and UDim2.fromOffset(inset, from) or UDim2.fromOffset(from, inset)
 			part.Size = isunder and UDim2.fromOffset(along, across) or UDim2.fromOffset(across, along)
 		end
-		place(bridge.outline, 0, 1)
-		place(bridge.border, 1, 2)
-		place(bridge.surface, 2, 2)
-		place(bridge.accent, 2, 2, accentheight)
-		bridge.accent.Visible = side ~= nil and not isunder
+		place(seam.outline, 0, 1)
+		place(seam.border, 1, 2)
+		place(seam.surface, 2, 2)
+		place(seam.accent, 2, 2, accentheight)
+		seam.accent.Visible = side ~= nil and not isunder
 		-- goes from the color one bar ends with to the one the other starts with
-		bridge.accent.BackgroundTransparency = 0
+		seam.accent.BackgroundTransparency = 0
 		if colors then
-			bridge.gradient.Color = ColorSequence.new(colors[#colors], colors[1])
+			seam.gradient.Color = ColorSequence.new(colors[#colors], colors[1])
 			-- white isn't from the theme, so the theme leaves it alone until it's painted again
-			local colorsused = painted[bridge.accent]
+			local colorsused = painted[seam.accent]
 			if colorsused then
 				colorsused.BackgroundColor3 = nil
 			end
-			bridge.accent.BackgroundColor3 = Color3.new(1, 1, 1)
+			seam.accent.BackgroundColor3 = Color3.new(1, 1, 1)
 		else
-			bridge.gradient.Color = ColorSequence.new(Color3.new(1, 1, 1))
-			paint(bridge.accent, "BackgroundColor3", "accent")
+			seam.gradient.Color = ColorSequence.new(Color3.new(1, 1, 1))
+			paint(seam.accent, "BackgroundColor3", "accent")
 		end
 
-		local left = iscut and side == "left" and 0 or shadowsize
-		local right = iscut and side == "right" and 0 or shadowsize
-		local bottom = iscut and isunder and 0 or shadowsize
+		local left = side == "left" and 0 or shadowsize
+		local right = side == "right" and 0 or shadowsize
+		local bottom = isunder and 0 or shadowsize
 		local wide, tall = size.X.Offset, size.Y.Offset
 		local function placeshadow(clip, x, y, width, height)
 			clip.Position, clip.Size = UDim2.fromOffset(x, y), UDim2.fromOffset(width, height)
 			clip.shadow.Position = UDim2.fromOffset(-shadowsize - x, -shadowsize - y)
 			clip.shadow.Size = UDim2.fromOffset(wide + shadowsize * 2, tall + shadowsize * 2)
 		end
-		placeshadow(bridge.clip, -left, -shadowsize, wide + left + right, tall + shadowsize + bottom)
-		bridge.rest.Visible = iscut
+		placeshadow(seam.clip, -left, -shadowsize, wide + left + right, tall + shadowsize + bottom)
+		seam.rest.Visible = side ~= nil
 		if isunder then
-			placeshadow(bridge.rest, panellength, tall, math.max(wide - panellength, 0) + shadowsize, shadowsize)
+			placeshadow(seam.rest, length, tall, math.max(wide - length, 0) + shadowsize, shadowsize)
 		else
 			local x = side == "left" and -shadowsize or wide
-			placeshadow(bridge.rest, x, panellength, shadowsize, math.max(tall - panellength, 0) + shadowsize)
+			placeshadow(seam.rest, x, length, shadowsize, math.max(tall - length, 0) + shadowsize)
 		end
 	end
 
