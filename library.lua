@@ -8277,7 +8277,7 @@ do
 	end
 
 	-- codes are for sharing: the invite, an empty line and then what's in the file, with a line for each value
-	local invite = "discord.gg/spectralscripts"
+	library.invite = "discord.gg/spectralscripts"
 	local function createcode(kind, values)
 		values.type = kind
 		local keys = {}
@@ -8290,7 +8290,7 @@ do
 		for index, key in keys do
 			lines[index] = httpservice:JSONEncode(key) .. ":" .. httpservice:JSONEncode(values[key])
 		end
-		return invite .. "\n\n{\n" .. table.concat(lines, ",\n") .. "\n}"
+		return library.invite .. "\n\n{\n" .. table.concat(lines, ",\n") .. "\n}"
 	end
 
 	local function readcode(kind, code)
@@ -8482,40 +8482,61 @@ do
 		return field, status, refresh
 	end
 
-	-- buttons to copy and import a code, with a box to paste it in
-	local function createcodemenu(section, name, export, import)
-		section.save = false
+	-- a box to paste a code in, with a button to copy one and a button to use the pasted one
+	-- copy returns the code to share, paste gets the box's text and returns if it worked and what to say
+	function sectionclass:codemenu(options)
+		self.save = false
 		local box, status
-		section:button({
-			name = name == "theme" and "export" or "copy",
+		local hint = options.hint or "paste one to " .. (options.pastename or "import") .. " it"
+
+		local function say(text)
+			status:set(text or hint)
+		end
+
+		self:button({
+			name = options.copyname or "copy",
 			callback = function()
-				local text = export()
-				if setclipboard then
+				local text, reason = options.copy()
+				if not text then
+					say(reason or "there is nothing to copy")
+				elseif setclipboard then
 					setclipboard(text)
-					status:set("copied, send it to anyone")
+					say("copied, send it to anyone")
 				else
 					box:set(text)
 					box:selectall()
-					status:set("press ctrl and c to copy it")
+					say("press ctrl and c to copy it")
 				end
 			end,
 		}, {
-			name = "import",
+			name = options.pastename or "import",
 			callback = function()
-				local isloaded, message = import(box:get())
-				if isloaded then
+				-- the clipboard fills the box when it's empty, so copying and pasting is one press
+				local text = box:get()
+				if not string.find(text, "%S") and getclipboard then
+					local isread, clip = pcall(getclipboard)
+					if isread and type(clip) == "string" and string.find(clip, "%S") then
+						text = clip
+						box:set(clip)
+					end
+				end
+				local isdone, message = options.paste(text)
+				if isdone then
 					box:set("")
 				end
-				status:set(message)
+				if message then
+					say(message) -- paste can say nothing and tell us itself when it takes a while
+				end
 			end,
 		})
-		box = section:code({
-			name = "code",
-			placeholder = "paste a " .. name .. " code",
-			height = 54,
+		box = self:code({
+			name = options.name or "code",
+			placeholder = options.placeholder or "paste a code",
+			height = options.height or 54,
 			numbers = false,
 		})
-		status = section:label("paste one to import it")
+		status = self:label(hint)
+		return box, say
 	end
 
 	-- fills a tab or subtab with everything for saving and loading configs
@@ -8541,11 +8562,15 @@ do
 				return library:deleteconfig(name)
 			end,
 		})
-		createcodemenu(self:section("share", "right"), "config", function()
-			return library:exportconfig()
-		end, function(code)
-			return library:importconfig(code)
-		end)
+		self:section("share", "right"):codemenu({
+			placeholder = "paste a config code",
+			copy = function()
+				return library:exportconfig()
+			end,
+			paste = function(code)
+				return library:importconfig(code)
+			end,
+		})
 	end
 
 	-- fills a tab or subtab with a picker for every theme color, and saving and loading themes
@@ -8570,11 +8595,15 @@ do
 			})
 		end
 
-		createcodemenu(self:section("share", "left"), "theme", function()
-			return library:exporttheme()
-		end, function(code)
-			return library:importtheme(code)
-		end)
+		self:section("share", "left"):codemenu({
+			placeholder = "paste a theme code",
+			copy = function()
+				return library:exporttheme()
+			end,
+			paste = function(code)
+				return library:importtheme(code)
+			end,
+		})
 
 		-- shows the new colors after a theme is loaded, the one being picked already matches
 		themehooks[#themehooks + 1] = function()
