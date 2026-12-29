@@ -403,36 +403,43 @@ mixcolors()
 
 -- which theme color each property uses, so changing the theme can recolor everything
 local painted = {}
+local fades = {} -- the last tween of each property that faded to its color
 local themehooks = {} -- functions that run after the theme changes
 
 -- gives a property a color from the theme, fading to it when there's a tween info
-local function paint(instance, property, color, info)
-	local entries = painted[instance]
-	if not entries then
-		entries = {}
-		painted[instance] = entries
+-- it's left alone when it already has that color, isforced is for when the color itself changed
+local function paint(instance, property, color, info, isforced)
+	local colors = painted[instance]
+	if not colors then
+		colors = {}
+		painted[instance] = colors
 	end
 
-	local entry = entries[property]
-	if not entry then
-		entry = {}
-		entries[property] = entry
+	local tweens = fades[instance]
+	local tween = tweens and tweens[property]
+	if colors[property] == color and not isforced and (info or not tween) then
+		return
 	end
-
-	if entry.tween then
-		entry.tween:Cancel()
-		entry.tween = nil
+	if tween then
+		tween:Cancel()
+		tweens[property] = nil
 	end
 
 	local extension = library.scopes[instance]
 	local value = extension and extension.theme[color] or library.theme[color]
-	entry.color = color
-	if info then
-		entry.tween = tweenservice:Create(instance, info, { [property] = value })
-		entry.tween:Play()
-	else
+	colors[property] = color
+	if not info then
 		instance[property] = value
+		return
 	end
+
+	if not tweens then
+		tweens = {}
+		fades[instance] = tweens
+	end
+	tween = tweenservice:Create(instance, info, { [property] = value })
+	tweens[property] = tween
+	tween:Play()
 end
 
 local colorproperties = {
@@ -467,6 +474,14 @@ local function connect(signal, callback)
 	local connection = signal:Connect(callback)
 	library.connections[#library.connections + 1] = connection
 	return connection
+end
+
+local function disconnect(connection)
+	connection:Disconnect()
+	local index = table.find(library.connections, connection)
+	if index then
+		table.remove(library.connections, index)
+	end
 end
 
 -- executors have their own fps limit that overrides the one in roblox's settings
@@ -692,7 +707,7 @@ end
 
 local function makedraggable(window)
 	local gui, frame = window.gui, window.frame
-	local draginput, dragstart, framestart
+	local draginput, dragstart, framestart, following
 
 	local function getpointer(input)
 		if input.UserInputType == Enum.UserInputType.Touch then
@@ -704,6 +719,30 @@ local function makedraggable(window)
 
 	local function stop()
 		draginput = nil
+		if following then
+			disconnect(following)
+			following = nil
+		end
+	end
+
+	-- moves once per frame with the newest pointer position, right before drawing
+	local function follow()
+		if library.locked or not library.open and not window.isalways then
+			stop()
+			return
+		end
+
+		local target = framestart + getpointer(draginput) - dragstart
+		if window.setposition then
+			window:setposition(target.X, target.Y)
+			return
+		end
+
+		local limit = gui.AbsoluteSize - frame.AbsoluteSize
+		frame.Position = UDim2.fromOffset(
+			math.round(math.clamp(target.X, 0, math.max(limit.X, 0))),
+			math.round(math.clamp(target.Y, 0, math.max(limit.Y, 0)))
+		)
 	end
 
 	-- swiping a page that's too long scrolls it instead
@@ -734,31 +773,7 @@ local function makedraggable(window)
 		draginput = input
 		dragstart = getpointer(input)
 		framestart = frame.AbsolutePosition - gui.AbsolutePosition
-	end)
-
-	-- moves once per frame with the newest pointer position, right before drawing
-	connect(runservice.RenderStepped, function()
-		if not draginput then
-			return
-		end
-
-		if library.locked or not library.open and not window.isalways then
-			stop()
-			return
-		end
-
-		local target = framestart + getpointer(draginput) - dragstart
-		if window.setposition then
-			window:setposition(target.X, target.Y)
-			return
-		end
-
-		local limit = gui.AbsoluteSize - frame.AbsoluteSize
-
-		frame.Position = UDim2.fromOffset(
-			math.round(math.clamp(target.X, 0, math.max(limit.X, 0))),
-			math.round(math.clamp(target.Y, 0, math.max(limit.Y, 0)))
-		)
+		following = connect(runservice.RenderStepped, follow)
 	end)
 
 	connect(userinputservice.InputEnded, function(input)
@@ -890,6 +905,26 @@ local function fadetext(label, color)
 	paint(label, "TextColor3", color, hovertween)
 end
 
+-- what the mouse is on right now, with the function to call when it leaves
+local hovering = {}
+
+-- roblox doesn't tell when the mouse leaves something that's hidden under it, like when the ui closes
+-- so this ends the hover of everything that can't be seen anymore
+function library.clearhovers()
+	for frame, onhover in hovering do
+		local gui = frame:FindFirstAncestorOfClass("ScreenGui")
+		if not gui or not gui.Enabled or not isshown(frame, gui) then
+			hovering[frame] = nil
+			onhover(false)
+		end
+	end
+end
+
+-- call it before destroying something, otherwise the library keeps it in memory
+function library.forget(instance)
+	painted[instance], fades[instance], hovering[instance], library.scopes[instance] = nil, nil, nil, nil
+end
+
 -- plain frames are used for pressing because buttons switch the cursor to a hand
 -- touching something that can scroll only presses it when the finger lifts without moving, unless it's a drag
 local function listenpress(window, frame, onhover, onpress, isdrag)
@@ -900,8 +935,7 @@ local function listenpress(window, frame, onhover, onpress, isdrag)
 			if state ~= Enum.UserInputState.End and state ~= Enum.UserInputState.Cancel then
 				return
 			end
-			connection:Disconnect()
-			table.remove(library.connections, table.find(library.connections, connection))
+			disconnect(connection)
 			if state == Enum.UserInputState.End and (input.Position - start).Magnitude < 10 then
 				onpress(input)
 			end
@@ -914,6 +948,7 @@ local function listenpress(window, frame, onhover, onpress, isdrag)
 		end
 
 		if input.UserInputType == Enum.UserInputType.MouseMovement then
+			hovering[frame] = onhover
 			onhover(true)
 		elseif ispressed(input) then
 			local istouch = input.UserInputType == Enum.UserInputType.Touch
@@ -926,7 +961,8 @@ local function listenpress(window, frame, onhover, onpress, isdrag)
 	end)
 
 	connect(frame.InputEnded, function(input)
-		if input.UserInputType == Enum.UserInputType.MouseMovement then
+		if input.UserInputType == Enum.UserInputType.MouseMovement and hovering[frame] then
+			hovering[frame] = nil
 			onhover(false)
 		end
 	end)
@@ -951,83 +987,114 @@ end
 
 local shinefalloff = getfalloff()
 
+-- a shine is only made when what it's on is seen for the first time, and stands still while that's hidden
 local function updateshine(shine)
-	shine.instance.Visible = library.shineenabled and table.find(library.shineparts, shine.part) ~= nil
+	local parent = shine.parent
+	local isenabled = library.shineenabled and table.find(library.shineparts, shine.part) ~= nil
+	local gui = isenabled and parent:FindFirstAncestorOfClass("ScreenGui")
+	local isrunning = gui and gui.Enabled and isshown(parent, gui) or false
+
+	if isrunning and not shine.instance then
+		shine.instance, shine.tweens = shine.build(parent)
+	end
+	if shine.instance then
+		shine.instance.Visible = isenabled
+	end
+	if shine.isrunning ~= isrunning then
+		shine.isrunning = isrunning
+		for _, tween in shine.tweens or {} do
+			if isrunning then
+				tween:Play()
+			else
+				tween:Pause()
+			end
+		end
+	end
 end
 
--- remembers a shine so it can be shown or hidden later, part is one of library.shineparts
-local function addshine(instance, part)
-	local shine = { instance = instance, part = part }
+function library.updateshines()
+	for _, shine in library.shines do
+		updateshine(shine)
+	end
+end
+
+-- part is one of library.shineparts, build(parent) returns the shine and a list of its tweens
+local function addshine(parent, part, build)
+	local shine = { parent = parent, part = part, build = build, isrunning = false }
 	library.shines[#library.shines + 1] = shine
 	updateshine(shine)
+	return shine
 end
 
 -- a white glint that slowly crosses an accent bar and lights up the area around it
 -- the glow is made of 1px rows that get shorter and fainter further from the bar
 local function createshine(bar, width, reach, part)
-	local clip = create("Frame", {
-		Name = "shine",
-		BackgroundTransparency = 1,
-		ClipsDescendants = true,
-		Position = UDim2.fromOffset(0, -reach),
-		Size = UDim2.new(1, 0, 1, reach * 2),
-		Parent = bar,
-	})
-	local glint = create("Frame", {
-		Name = "glint",
-		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(-width, 0),
-		Size = UDim2.new(0, width, 1, 0),
-		Parent = clip,
-	})
-
-	local function addlight(color, y, lightwidth, height, brightness)
-		local light = create("Frame", {
-			Name = color,
-			BackgroundColor3 = color,
-			BackgroundTransparency = 1 - brightness,
-			BorderSizePixel = 0,
-			Position = UDim2.fromOffset((width - lightwidth) / 2, y),
-			Size = UDim2.fromOffset(lightwidth, height),
-			Parent = glint,
+	return addshine(bar, part, function()
+		local clip = create("Frame", {
+			Name = "shine",
+			BackgroundTransparency = 1,
+			ClipsDescendants = true,
+			Position = UDim2.fromOffset(0, -reach),
+			Size = UDim2.new(1, 0, 1, reach * 2),
+			Parent = bar,
 		})
-		create("UIGradient", { Transparency = shinefalloff, Parent = light })
-	end
+		local glint = create("Frame", {
+			Name = "glint",
+			BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(-width, 0),
+			Size = UDim2.new(0, width, 1, 0),
+			Parent = clip,
+		})
 
-	for distance = 1, reach do
-		local strength = 1 - distance / (reach + 1)
-		local lightwidth = math.floor(width * (0.4 + strength * 0.4) / 2) * 2
-		local brightness = 0.6 * strength ^ 2
-		addlight("glow", reach - distance, lightwidth, 1, brightness)
-		addlight("glow", reach + accentheight - 1 + distance, lightwidth, 1, brightness)
-	end
-	addlight("glow", reach, width, accentheight, 1)
-	addlight("shine", reach, width * 0.6, accentheight, 1)
+		local function addlight(color, y, lightwidth, height, brightness)
+			local light = create("Frame", {
+				Name = color,
+				BackgroundColor3 = color,
+				BackgroundTransparency = 1 - brightness,
+				BorderSizePixel = 0,
+				Position = UDim2.fromOffset((width - lightwidth) / 2, y),
+				Size = UDim2.fromOffset(lightwidth, height),
+				Parent = glint,
+			})
+			create("UIGradient", { Transparency = shinefalloff, Parent = light })
+		end
 
-	addshine(clip, part)
-	return clip, animate(glint, shinetween, { Position = UDim2.fromScale(1, 0) })
+		for distance = 1, reach do
+			local strength = 1 - distance / (reach + 1)
+			local lightwidth = math.floor(width * (0.4 + strength * 0.4) / 2) * 2
+			local brightness = 0.6 * strength ^ 2
+			addlight("glow", reach - distance, lightwidth, 1, brightness)
+			addlight("glow", reach + accentheight - 1 + distance, lightwidth, 1, brightness)
+		end
+		addlight("glow", reach, width, accentheight, 1)
+		addlight("shine", reach, width * 0.6, accentheight, 1)
+
+		return clip, { tweenservice:Create(glint, shinetween, { Position = UDim2.fromScale(1, 0) }) }
+	end)
 end
 
 -- the same shine for text, a glowing white copy on top that only shows where the light is
 local function createtextshine(label, text)
-	local copy = createlabel(label, text, "textshine")
-	copy.Name = "shine"
-	copy.FontFace = label.FontFace
+	addshine(label, "title", function()
+		local copy = createlabel(label, text, "textshine")
+		copy.Name = "shine"
+		copy.FontFace = label.FontFace
 
-	local stroke = copy:FindFirstChildOfClass("UIStroke")
-	paint(stroke, "Color", "glow")
-	stroke.Transparency = 0.45
+		local stroke = copy.UIStroke
+		paint(stroke, "Color", "glow")
+		stroke.Transparency = 0.45
 
-	for _, target in { copy, stroke } do
-		local gradient = create("UIGradient", {
-			Offset = Vector2.new(-1, 0),
-			Transparency = shinefalloff,
-			Parent = target,
-		})
-		animate(gradient, shinetween, { Offset = Vector2.new(1, 0) })
-	end
-
-	addshine(copy, "title")
+		local tweens = {}
+		for index, target in { copy, stroke } do
+			local gradient = create("UIGradient", {
+				Offset = Vector2.new(-1, 0),
+				Transparency = shinefalloff,
+				Parent = target,
+			})
+			tweens[index] = tweenservice:Create(gradient, shinetween, { Offset = Vector2.new(1, 0) })
+		end
+		return copy, tweens
+	end)
 end
 
 local function updatepopup(popup)
@@ -1048,6 +1115,7 @@ local function closepopup(window, keep)
 			if state == Enum.PlaybackState.Completed and popup.clip.Parent then
 				popup.clip.Visible = false
 				popup.clip.Parent = popup.window.storage
+				library.clearhovers()
 			end
 		end)
 	end
@@ -1060,7 +1128,7 @@ local function layoutpopup(popup)
 	local limit = gui.AbsolutePosition + gui.AbsoluteSize
 	local button = popup.button
 	local corner = button.AbsolutePosition
-	local height = popup.content.Size.Y.Offset
+	local height = popup.height
 
 	-- settings that don't fit scroll
 	if popup.scroll then
@@ -1095,7 +1163,49 @@ local function layoutpopup(popup)
 	animate(popup.clip, slidetween, { Size = UDim2.fromOffset(width, height) })
 end
 
+-- makes everything in a popup, that waits until it's opened because most of them never are
+local function buildpopup(popup)
+	if popup.clip then
+		return
+	end
+
+	popup.clip = create("Frame", {
+		Name = "popup",
+		Active = true,
+		BackgroundColor3 = "outline",
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		Size = UDim2.fromOffset(popupwidth, 0),
+		Visible = false,
+		ZIndex = 20,
+	})
+	library.scopes[popup.clip] = library.scopes[popup.button]
+	popup.clip.Parent = popup.window.storage
+	createlayer(createlayer(popup.clip, "border", 1), "section", 1)
+	popup.content = create("Frame", {
+		Name = "content",
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, popup.height),
+		Parent = popup.clip,
+	})
+	if popup.build then
+		popup.build(popup)
+	end
+end
+
+local function resizepopup(popup, height)
+	popup.height = height
+	if popup.content then
+		popup.content.Size = UDim2.new(1, 0, 0, height)
+	end
+	if ispopupopen(popup) then
+		layoutpopup(popup)
+	end
+end
+
 local function openpopup(popup)
+	buildpopup(popup)
+
 	-- the ones it's inside of stay open
 	local below = popup.window.popup
 	while below and not popup.button:IsDescendantOf(below.clip) do
@@ -1112,37 +1222,17 @@ local function openpopup(popup)
 	layoutpopup(popup)
 end
 
--- makes an empty popup, its height follows popup.content
+-- makes a popup, build(popup) fills popup.content when it's opened for the first time
 -- update(islit, isopen) runs when the button is hovered and when the popup opens or closes
-local function createemptypopup(window, button, height, update)
-	local clip = create("Frame", {
-		Name = "popup",
-		Active = true,
-		BackgroundColor3 = "outline",
-		BorderSizePixel = 0,
-		ClipsDescendants = true,
-		Size = UDim2.fromOffset(popupwidth, 0),
-		Visible = false,
-		ZIndex = 20,
-		Parent = window.storage,
-	})
-	library.scopes[clip] = library.scopes[button]
-	createlayer(createlayer(clip, "border", 1), "section", 1)
-
-	local popup = {
+local function createemptypopup(window, button, height, update, build)
+	return {
 		window = window,
 		button = button,
-		clip = clip,
-		content = create("Frame", {
-			Name = "content",
-			BackgroundTransparency = 1,
-			Size = UDim2.new(1, 0, 0, height),
-			Parent = clip,
-		}),
+		height = height,
 		hovered = false,
 		update = update,
+		build = build,
 	}
-	return popup
 end
 
 local function togglepopup(popup)
@@ -1163,8 +1253,8 @@ local function closepopupsoon(popup)
 end
 
 -- a popup that opens and closes when its button is pressed
-local function createpopup(window, button, height, update)
-	local popup = createemptypopup(window, button, height, update)
+local function createpopup(window, button, height, update, build)
+	local popup = createemptypopup(window, button, height, update, build)
 
 	makepressable(window, button, function(ishovered)
 		popup.hovered = ishovered
@@ -1285,8 +1375,11 @@ local function layoutsection(section, info)
 		change(section.frame, "Size", UDim2.new(1, 0, 0, section.top + height + section.bottom), info)
 	end
 
-	if section.popup and ispopupopen(section.popup) then
-		layoutpopup(section.popup)
+	if section.popup then
+		section.popup.height = section.top + height + section.bottom
+		if ispopupopen(section.popup) then
+			layoutpopup(section.popup)
+		end
 	end
 end
 
@@ -1450,6 +1543,13 @@ local function updatepicker(picker)
 
 	picker.swatch.BackgroundColor3 = picker.color
 	picker.swatch.BackgroundTransparency = 1 - picker.alpha
+	if picker.alpha < 1 and not picker.haschecker then
+		picker.haschecker = true
+		picker.addchecker()
+	end
+	if not picker.square then
+		return -- it wasn't opened yet
+	end
 	picker.square.BackgroundColor3 = Color3.fromHSV(hue, 1, 1)
 
 	picker.squaremarker.Position = UDim2.fromScale(saturation, 1 - brightness)
@@ -1528,8 +1628,11 @@ local function updaterow(choice, row, info)
 
 	paint(row.frame, "BackgroundColor3", color, info)
 	paint(row.label, "TextColor3", islit and "accent" or row.hovered and "text" or "textdim", info)
-	-- grows from the middle of the row
-	animate(row.mark, info and slidetween or snaptween, { Size = UDim2.new(0, 1, islit and 1 or 0, 0) })
+	if row.islit ~= islit then
+		row.islit = islit
+		-- grows from the middle of the row
+		animate(row.mark, info and slidetween or snaptween, { Size = UDim2.new(0, 1, islit and 1 or 0, 0) })
+	end
 end
 
 local function updaterows(choice)
@@ -1650,41 +1753,42 @@ local function pickitem(choice, item)
 	choice:set(values)
 end
 
--- replaces the items, the selected one stays selected if it's still there
-function choiceclass:setitems(items)
-	self.items = table.clone(items)
-
-	-- the first items are just there, later changes are animated
-	local info = self.isready and slidetween or snaptween
-	self.isready = true
-
+-- makes the rows match the items, rows for items that were already there are kept
+local function layoutrows(choice, info)
 	local oldrows = {}
-	for _, row in self.rows do
+	for _, row in choice.rows do
 		oldrows[row.item] = oldrows[row.item] or {}
 		table.insert(oldrows[row.item], row)
 	end
 
-	self.rows = {}
-	for index, item in self.items do
+	choice.rows = {}
+	for index, item in choice.items do
 		local row = oldrows[item] and table.remove(oldrows[item], 1)
 		if row then
 			row.index = index
-			updaterow(self, row, hovertween)
+			updaterow(choice, row, hovertween)
 		else
-			row = addrow(self, item, index)
+			row = addrow(choice, item, index)
 			faderow(row, true, info)
 		end
-		self.rows[index] = row
+		choice.rows[index] = row
 		animate(row.frame, info, { Position = UDim2.fromOffset(0, (index - 1) * rowheight) })
 	end
 
 	for _, rows in oldrows do
 		for _, row in rows do
-			removerow(self, row)
+			removerow(choice, row)
 		end
 	end
+	animate(choice.scroll, info, { CanvasSize = UDim2.fromOffset(0, #choice.items * rowheight) })
+end
 
-	animate(self.scroll, info, { CanvasSize = UDim2.fromOffset(0, #items * rowheight) })
+-- replaces the items, the selected one stays selected if it's still there
+function choiceclass:setitems(items)
+	self.items = table.clone(items)
+	if self.scroll then -- a dropdown doesn't have rows until it's opened
+		layoutrows(self, slidetween)
+	end
 	if self.onresize then
 		self.onresize()
 	end
@@ -1759,7 +1863,14 @@ local function createrow(section, name, height, branch)
 	end
 
 	section.rows[#section.rows + 1] = { frame = frame, height = height, branch = branch }
-	layoutsection(section)
+	if section.parent and not section.always and not section.parent.value then
+		-- it's folded away, so nothing around it moves
+		frame.Position = UDim2.fromOffset(section.left, section.top + section.height)
+		section.guide.Size = UDim2.fromOffset(1, section.top + section.height + branch + 1)
+		section.height = section.height + height
+	else
+		layoutsection(section)
+	end
 	return frame
 end
 
@@ -2094,8 +2205,9 @@ local function createfield(section, name, height)
 	return frame, surface, light
 end
 
--- the scrolling rows of a list or dropdown, onpick runs when one is pressed
-local function createchoice(window, parent, multi, onpick)
+-- shows the items of a choice in parent, as rows that scroll
+function choiceclass:show(parent)
+	local choice = self
 	local scroll = create("ScrollingFrame", {
 		Name = "items",
 		BackgroundTransparency = 1,
@@ -2110,15 +2222,6 @@ local function createchoice(window, parent, multi, onpick)
 		TopImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
 		Parent = parent,
 	})
-
-	local choice = setmetatable({
-		items = {},
-		rows = {}, -- in the same order as the items
-		spares = {}, -- hidden rows that can be used again
-		scroll = scroll,
-		multi = multi == true,
-		value = multi and {} or nil,
-	}, choiceclass)
 
 	function choice.createrow()
 		local frame = create("Frame", {
@@ -2144,8 +2247,8 @@ local function createchoice(window, parent, multi, onpick)
 			Parent = frame,
 		})
 
-		local row = { frame = frame, label = label, mark = mark }
-		listenpress(window, frame, function(ishovered)
+		local row = { frame = frame, label = label, mark = mark, islit = false }
+		listenpress(choice.window, frame, function(ishovered)
 			row.hovered = ishovered
 			if not row.isleaving then
 				updaterow(choice, row, hovertween)
@@ -2155,14 +2258,28 @@ local function createchoice(window, parent, multi, onpick)
 				return
 			end
 			pickitem(choice, row.item)
-			if onpick then
-				onpick()
+			if choice.onpick then
+				choice.onpick()
 			end
 		end)
 		return row
 	end
 
-	return choice
+	choice.scroll = scroll
+	layoutrows(choice, snaptween)
+end
+
+-- the items of a list or dropdown, onpick runs when one is pressed
+local function createchoice(window, multi, onpick)
+	return setmetatable({
+		window = window,
+		items = {},
+		rows = {}, -- in the same order as the items
+		spares = {}, -- hidden rows that can be used again
+		multi = multi == true,
+		value = multi and {} or nil,
+		onpick = onpick,
+	}, choiceclass)
 end
 
 -- the space for a list in a popup, inside of its outline
@@ -2179,11 +2296,14 @@ end
 -- a list of choices that opens under a row when it's right clicked
 -- canopen can return false to keep it closed, returns the popup and the list
 local function createmenu(window, row, items, update, canopen)
-	local popup = createemptypopup(window, row, #items * rowheight + 4, update)
+	local popup, choice
+	popup = createemptypopup(window, row, #items * rowheight + 4, update, function()
+		choice:show(createholder(popup))
+	end)
 	popup.isdropdown = true
 	popup.width = menuwidth
 
-	local choice = createchoice(window, createholder(popup), false, function()
+	choice = createchoice(window, false, function()
 		closepopupsoon(popup)
 	end)
 	choice:setitems(items)
@@ -2224,8 +2344,9 @@ function sectionclass:list(options)
 	end
 
 	paint(surface, "BackgroundColor3", "rowdark")
-	local list = createchoice(self.window, surface, options.multi)
-	list:setitems(options.items or {})
+	local list = createchoice(self.window, options.multi)
+	list.items = table.clone(options.items or {})
+	list:show(surface)
 	list:set(options.default)
 	list.callback = options.callback -- added last so the default doesn't call it
 	addoption(self, options, list)
@@ -2255,16 +2376,22 @@ function sectionclass:dropdown(options)
 	end
 	local minus, plus = createline(7, 1), createline(1, 7)
 
-	local popup = createpopup(window, frame, 0, function(islit, isopen)
+	local popup, dropdown
+	popup = createpopup(window, frame, 0, function(islit, isopen)
 		light(islit)
 		local color = isopen and "accent" or islit and "text" or "textdim"
 		paint(minus, "BackgroundColor3", color, hovertween)
 		paint(plus, "BackgroundColor3", color, hovertween)
-		animate(plus, slidetween, { Size = UDim2.fromOffset(1, isopen and 0 or 7) })
+		if popup.isminus ~= isopen then
+			popup.isminus = isopen
+			animate(plus, slidetween, { Size = UDim2.fromOffset(1, isopen and 0 or 7) })
+		end
+	end, function()
+		dropdown:show(createholder(popup))
 	end)
-	popup.isdropdown = true
+	popup.isdropdown, popup.isminus = true, false
 
-	local dropdown = createchoice(window, createholder(popup), options.multi, function()
+	dropdown = createchoice(window, options.multi, function()
 		if options.multi then
 			return -- stays open to pick more
 		end
@@ -2286,11 +2413,7 @@ function sectionclass:dropdown(options)
 		paint(valuelabel, "TextColor3", #names > 0 and "text" or "textdim")
 	end
 	function dropdown.onresize()
-		local rows = math.clamp(#dropdown.items, 1, dropdownrows)
-		popup.content.Size = UDim2.new(1, 0, 0, rows * rowheight + 4)
-		if ispopupopen(popup) then
-			layoutpopup(popup)
-		end
+		resizepopup(popup, math.clamp(#dropdown.items, 1, dropdownrows) * rowheight + 4)
 	end
 
 	dropdown:setitems(options.items or {})
@@ -2554,7 +2677,7 @@ local function createtyping(parent, box, placeholder)
 				TextTransparency = 1,
 			})
 			tween.Completed:Once(function()
-				painted[label], library.scopes[label] = nil, nil
+				library.forget(label)
 				label:Destroy()
 			end)
 		end
@@ -3121,8 +3244,8 @@ do
 			Parent = area,
 		})
 		local checker = createlayer(box, "checkerlight", 1)
-		createchecker(checker, swatchwidth - 2, boxsize - 2, 3)
 		local swatch = createlayer(checker, "shine", 0) -- shows the picked color
+		swatch.ZIndex = 2
 		addshade(swatch)
 
 		-- a square for saturation and brightness, hue on its right and alpha below both
@@ -3135,6 +3258,9 @@ do
 			hue = 0,
 			alpha = 1,
 			swatch = swatch,
+			addchecker = function()
+				createchecker(checker, swatchwidth - 2, boxsize - 2, 3)
+			end,
 		}, pickerclass)
 		local hasalpha = options.alpha ~= false
 		local height = hasalpha and alphatop + pickerbarsize + pickerpadding or alphatop
@@ -3146,7 +3272,59 @@ do
 			local islit = picker.popup.hovered or ispopupopen(picker.popup) or menu and ispopupopen(menu)
 			fadetext(label, islit and "text" or "textdim")
 		end
-		picker.popup = createpopup(section.window, area, height, update)
+		picker.popup = createpopup(section.window, area, height, update, function()
+			picker.square = createpickerarea(
+				picker,
+				"square",
+				pickerpadding,
+				pickerpadding,
+				squaresize,
+				squaresize,
+				function(x, y)
+					setpicker(picker, picker.hue, x, 1 - y, picker.alpha)
+				end
+			)
+			createfade(picker.square, Color3.new(1, 1, 1), 0, 0, 1)
+			createfade(picker.square, Color3.new(0, 0, 0), 90, 1, 0)
+			picker.squaremarker = createmarker(picker.square, UDim2.fromOffset(6, 6))
+
+			local huearea = createpickerarea(
+				picker,
+				"hue",
+				pickerpadding * 2 + squaresize,
+				pickerpadding,
+				pickerbarsize,
+				squaresize,
+				function(_, y)
+					setpicker(picker, y, picker.saturation, picker.brightness, picker.alpha)
+				end
+			)
+			local hues = {}
+			for step = 0, 6 do
+				hues[step + 1] = ColorSequenceKeypoint.new(step / 6, Color3.fromHSV(step / 6, 1, 1))
+			end
+			huearea.BackgroundColor3 = Color3.new(1, 1, 1)
+			create("UIGradient", { Color = ColorSequence.new(hues), Rotation = 90, Parent = huearea })
+			picker.huemarker = createmarker(huearea, UDim2.new(1, 2, 0, 4))
+
+			if hasalpha then
+				local alphaarea = createpickerarea(
+					picker,
+					"alpha",
+					pickerpadding,
+					alphatop,
+					width,
+					pickerbarsize,
+					function(x)
+						setpicker(picker, picker.hue, picker.saturation, picker.brightness, x)
+					end
+				)
+				createchecker(alphaarea, width - 4, pickerbarsize - 4, 5)
+				picker.alphafill = createfade(alphaarea, Color3.new(1, 1, 1), 0, 1, 0)
+				picker.alphamarker = createmarker(alphaarea, UDim2.new(0, 4, 1, 2))
+			end
+			updatepicker(picker)
+		end)
 
 		menu, menuchoice = createmenu(section.window, area, { "copy color", "paste color" }, update)
 		function menuchoice.callback(item)
@@ -3159,57 +3337,6 @@ do
 				picker:set(copiedcolor.color, hasalpha and copiedcolor.alpha or 1)
 			end
 			menuchoice:set(nil) -- so the same one can be picked again
-		end
-
-		picker.square = createpickerarea(
-			picker,
-			"square",
-			pickerpadding,
-			pickerpadding,
-			squaresize,
-			squaresize,
-			function(x, y)
-				setpicker(picker, picker.hue, x, 1 - y, picker.alpha)
-			end
-		)
-		createfade(picker.square, Color3.new(1, 1, 1), 0, 0, 1)
-		createfade(picker.square, Color3.new(0, 0, 0), 90, 1, 0)
-		picker.squaremarker = createmarker(picker.square, UDim2.fromOffset(6, 6))
-
-		local huearea = createpickerarea(
-			picker,
-			"hue",
-			pickerpadding * 2 + squaresize,
-			pickerpadding,
-			pickerbarsize,
-			squaresize,
-			function(_, y)
-				setpicker(picker, y, picker.saturation, picker.brightness, picker.alpha)
-			end
-		)
-		local hues = {}
-		for step = 0, 6 do
-			hues[step + 1] = ColorSequenceKeypoint.new(step / 6, Color3.fromHSV(step / 6, 1, 1))
-		end
-		huearea.BackgroundColor3 = Color3.new(1, 1, 1)
-		create("UIGradient", { Color = ColorSequence.new(hues), Rotation = 90, Parent = huearea })
-		picker.huemarker = createmarker(huearea, UDim2.new(1, 2, 0, 4))
-
-		if hasalpha then
-			local alphaarea = createpickerarea(
-				picker,
-				"alpha",
-				pickerpadding,
-				alphatop,
-				width,
-				pickerbarsize,
-				function(x)
-					setpicker(picker, picker.hue, picker.saturation, picker.brightness, x)
-				end
-			)
-			createchecker(alphaarea, width - 4, pickerbarsize - 4, 5)
-			picker.alphafill = createfade(alphaarea, Color3.new(1, 1, 1), 0, 1, 0)
-			picker.alphamarker = createmarker(alphaarea, UDim2.new(0, 4, 1, 2))
 		end
 
 		picker:set(options.default or Color3.new(1, 1, 1), hasalpha and options.alpha or 1)
@@ -5156,7 +5283,6 @@ do
 
 	-- tooltips, they show when the mouse rests on an option that has one or a name that was cut off
 	local tipdelay, tipwidth = 0.4, 230
-	local tipentries = {} -- lists by section, so only the ones under the mouse are looked through
 	local hovered, tip, tiplabel
 
 	local function hidetip()
@@ -5219,26 +5345,43 @@ do
 		animate(tip, slidetween, { Size = UDim2.fromOffset(width, height) })
 	end
 
+	-- the option with a tooltip at a position, place is the page, popup or window that's looked through
+	local function findentry(window, place, position)
+		for _, entry in place and place.tips or {} do
+			local frame = entry.frame
+			if isinside(frame, position) and isshown(frame, window.frame) then
+				-- it could be scrolled out of view
+				local scroll = frame:FindFirstAncestorOfClass("ScrollingFrame")
+				local isvisible = not scroll or isinside(scroll, position)
+				if isvisible and (entry.tooltip or entry.isrisky or iscut(entry)) then
+					return entry
+				end
+			end
+		end
+		return nil
+	end
+
 	local function findtip(position)
 		if not library.open or library.ismenuopen or library.ismobile then
 			return nil
 		end
-		for section, list in tipentries do
-			local body, window = section.body, section.window
-			if not body.Parent then
-				tipentries[section] = nil -- its extension was unloaded
-			elseif isinside(body, position) and isshown(body, window.frame) then
-				for _, entry in list do
-					local frame = entry.frame
-					if isinside(frame, position) and isshown(frame, window.frame) then
-						-- it could be scrolled out of view
-						local scroll = frame:FindFirstAncestorOfClass("ScrollingFrame")
-						local isvisible = not scroll or isinside(scroll, position)
-						local hastip = entry.tooltip or entry.isrisky or iscut(entry)
-						if hastip and isvisible and not iscovered(window, frame, position) then
-							return entry
-						end
-					end
+		for _, list in { library.panels, library.windows } do
+			for _, window in list do
+				local popup = getpopupat(window, position)
+				local search = window.searchframe
+				local issearched = search and search.Visible and isinside(search, position)
+				if not window.gui.Enabled or ispanelover(window, position) or not popup and issearched then
+					continue
+				end
+
+				local tab = window.selected
+				local entry = findentry(window, popup or window, position)
+				while tab and not popup and not entry do
+					entry = findentry(window, tab, position)
+					tab = tab.selected -- its subtab
+				end
+				if entry then
+					return entry
 				end
 			end
 		end
@@ -5283,15 +5426,21 @@ do
 		}
 		library.entries[#library.entries + 1] = entry
 		if entry.tooltip or entry.isrisky or entry.label then
-			tipentries[section] = tipentries[section] or {}
-			table.insert(tipentries[section], entry)
+			-- kept by where it is, so only what's open is looked through when the mouse moves
+			local root = section
+			while root.parent do
+				root = root.parent.section
+			end
+			local place = root.popup or root.tab or root.window
+			place.tips = place.tips or {}
+			table.insert(place.tips, entry)
 		end
 		if entry.isrisky and label then
 			library.riskylabels[label] = true
 			label.Destroying:Once(function()
 				library.riskylabels[label] = nil
 			end)
-			fadetext(label, painted[label].TextColor3.color)
+			fadetext(label, painted[label].TextColor3)
 		end
 	end
 
@@ -5406,6 +5555,7 @@ function toggleclass:children(options)
 		Name = self.name .. " children",
 		BackgroundTransparency = 1,
 		ClipsDescendants = true,
+		Size = UDim2.new(1, -section.left - section.right, 0, 0),
 		Visible = false,
 		Parent = section.body,
 	})
@@ -5484,6 +5634,7 @@ function toggleclass:settings(options)
 	end)
 	self.popup = popup
 	popup.width = options and options.width
+	buildpopup(popup) -- its options have to be there for configs
 	popup.scroll = create("ScrollingFrame", {
 		Name = "scroll",
 		BackgroundTransparency = 1,
@@ -5528,6 +5679,14 @@ end
 local tabclass = {}
 tabclass.__index = tabclass
 
+local function updatetablabel(tab)
+	if tab.style and tab.style.draw then
+		fadetext(tab.label, "shine") -- its effect colors it, see drawstyle
+	else
+		fadetext(tab.label, tab.owner.selected == tab and "accent" or tab.hovered and "text" or "textdim")
+	end
+end
+
 local function updatetab(tab)
 	local isselected = tab.owner.selected == tab
 
@@ -5537,11 +5696,7 @@ local function updatetab(tab)
 		tab.subtabarea.Visible = isselected
 	end
 
-	if tab.style and tab.style.draw then
-		fadetext(tab.label, "shine") -- its effect colors it, see drawstyle
-	else
-		fadetext(tab.label, isselected and "accent" or tab.hovered and "text" or "textdim")
-	end
+	updatetablabel(tab)
 end
 
 -- moves the box behind the selected tab, sliding it there unless it should snap
@@ -5767,7 +5922,7 @@ local function createtab(owner, name, window, pageparent, isbottom, theme)
 
 	makepressable(window, button, function(ishovered)
 		tab.hovered = ishovered
-		updatetab(tab)
+		updatetablabel(tab)
 	end, function()
 		tab:select()
 	end)
@@ -5802,6 +5957,10 @@ function tabclass:select()
 		end
 	end
 	updatetab(self)
+	if previous ~= self then
+		library.clearhovers()
+		library.updateshines()
+	end
 end
 
 -- adds a subtab to this tab, the built in tabs return the one they already have with that name
@@ -5855,8 +6014,25 @@ do
 
 	-- the scroll bar of a column only shows while the mouse is over it, or all the time on phones
 	-- while the mouse is held down nothing changes, so a bar that's being dragged stays
-	local bars = {} -- the window of each scroll
-	local shownbars = {}
+	local shownbars = {} -- the window of each scroll that has its bar visible
+
+	-- only for scrolls on the page that's open
+	local function isbarshown(window, scroll, position)
+		return scroll.Visible
+			and isinside(scroll, position)
+			and isshown(scroll, window.frame)
+			and not ispanelover(window, position)
+	end
+
+	function library.hidebars(position)
+		for scroll, window in shownbars do
+			if not position or not isbarshown(window, scroll, position) then
+				shownbars[scroll] = nil
+				animate(scroll, hovertween, { ScrollBarImageTransparency = 1 })
+			end
+		end
+	end
+
 	local function updatebars(position)
 		if not library.open or library.ismobile then
 			return -- the mouse moves all the time in a game, this would cost frames there
@@ -5864,13 +6040,18 @@ do
 		if userinputservice:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
 			return
 		end
-		for scroll, window in bars do
-			local ishovered = isinside(scroll, position)
-				and isshown(scroll, window.frame)
-				and not ispanelover(window, position)
-			if ishovered ~= (shownbars[scroll] == true) then
-				shownbars[scroll] = ishovered or nil
-				animate(scroll, hovertween, { ScrollBarImageTransparency = ishovered and 0 or 1 })
+
+		library.hidebars(position)
+		for _, window in library.windows do
+			local tab = window.selected
+			while tab do
+				for _, scroll in tab.barscrolls or {} do
+					if not shownbars[scroll] and isbarshown(window, scroll, position) then
+						shownbars[scroll] = window
+						animate(scroll, hovertween, { ScrollBarImageTransparency = 0 })
+					end
+				end
+				tab = tab.selected -- its subtab
 			end
 		end
 	end
@@ -5899,9 +6080,10 @@ do
 			Parent = parent,
 		})
 		library.scrolls[#library.scrolls + 1] = scroll
-		bars[scroll] = tab.window
+		tab.barscrolls = tab.barscrolls or {}
+		table.insert(tab.barscrolls, scroll)
 		scroll.Destroying:Once(function()
-			bars[scroll], shownbars[scroll] = nil, nil
+			shownbars[scroll] = nil
 		end)
 		connect(scroll:GetPropertyChangedSignal("AbsoluteSize"), layout)
 		connect(scroll:GetPropertyChangedSignal("CanvasPosition"), function()
@@ -6151,6 +6333,12 @@ local function updatevisibility()
 	for _, notification in library.notifications do
 		notification.frame.Active = library.open
 	end
+
+	if not library.open or library.ismenuopen then
+		library.hidebars()
+	end
+	library.clearhovers()
+	library.updateshines()
 end
 
 local function setmenuopen(isopen)
@@ -7105,7 +7293,7 @@ do
 				then
 					recenter(position)
 				end
-				sweep(isloaded and 0.0004 or 0.004)
+				sweep(isloaded and 0.0001 or 0.004)
 				if terrain.row then
 					drawterrain(0.001)
 				end
@@ -7394,19 +7582,14 @@ do
 
 	local function removenotification(index)
 		local notification = table.remove(notifications, index)
-		if notification.shinetween then
-			notification.shinetween:Cancel()
-		end
-		for shineindex, shine in library.shines do
-			if shine.instance == notification.shine then
-				table.remove(library.shines, shineindex)
-				break
-			end
+		local shineindex = notification.shine and table.find(library.shines, notification.shine)
+		if shineindex then
+			table.remove(library.shines, shineindex)
 		end
 
-		painted[notification.frame] = nil
+		library.forget(notification.frame)
 		for _, instance in notification.frame:GetDescendants() do
-			painted[instance] = nil -- otherwise every notification ever shown stays in memory
+			library.forget(instance) -- otherwise every notification ever shown stays in memory
 		end
 		notification.frame:Destroy()
 	end
@@ -7468,8 +7651,7 @@ do
 
 		-- the shine stays on what's left of the bar
 		if bar and not notification.isupright then
-			notification.shine, notification.shinetween =
-				createshine(bar, sectionshinewidth, sectionshineglow, "notifications")
+			notification.shine = createshine(bar, sectionshinewidth, sectionshineglow, "notifications")
 		end
 		if notification.barend and duration < math.huge then
 			animate(bar, TweenInfo.new(duration, Enum.EasingStyle.Linear), { Size = notification.barend })
@@ -7736,7 +7918,7 @@ do
 			BackgroundTransparency = 1,
 		})
 		tween.Completed:Once(function()
-			painted[light], library.scopes[light] = nil, nil
+			library.forget(light)
 			light:Destroy()
 		end)
 	end
@@ -7849,6 +8031,7 @@ do
 		connect(self.frame:GetPropertyChangedSignal("AbsoluteSize"), layout)
 		layout()
 
+		buildpopup(popup)
 		local holder = createholder(popup)
 		local rows, results, selected = {}, {}, 1
 
@@ -7941,11 +8124,8 @@ do
 			end
 			updaterows()
 
-			local count = math.clamp(#results, 1, maxresults)
-			popup.content.Size = UDim2.new(1, 0, 0, count * rowheight + 4)
-			if ispopupopen(popup) then
-				layoutpopup(popup)
-			else
+			resizepopup(popup, math.clamp(#results, 1, maxresults) * rowheight + 4)
+			if not ispopupopen(popup) then
 				openpopup(popup)
 			end
 		end
@@ -8256,19 +8436,13 @@ end
 -- turns the moving shine on or off everywhere
 function library:setshine(isenabled)
 	library.shineenabled = isenabled
-
-	for _, shine in library.shines do
-		updateshine(shine)
-	end
+	library.updateshines()
 end
 
 -- chooses what has a shine, parts is a list with any of "accent bar", "title", "groupboxes", "overlays" and "notifications"
 function library:setshineparts(parts)
 	library.shineparts = table.clone(parts)
-
-	for _, shine in library.shines do
-		updateshine(shine)
-	end
+	library.updateshines()
 end
 
 -- changes theme colors everywhere right away, colors is a table like { accent = Color3.new(1, 0, 0) }
@@ -8282,10 +8456,10 @@ function library:settheme(colors)
 	end
 	mixcolors()
 
-	for instance, entries in painted do
-		for property, entry in entries do
-			if theme[entry.color] ~= old[entry.color] then
-				paint(instance, property, entry.color)
+	for instance, colors in painted do
+		for property, color in colors do
+			if theme[color] ~= old[color] then
+				paint(instance, property, color, nil, true)
 			end
 		end
 	end
@@ -9274,11 +9448,11 @@ other:button({
 			self.theme.accent = first
 			self.style.first, self.style.second = first, second
 			mixcolors()
-			for instance, entries in painted do
+			for instance, colors in painted do
 				if library.scopes[instance] == self then
-					for property, entry in entries do
-						if entry.color == "accent" or entry.color == "glow" or entry.color == "rowselected" then
-							paint(instance, property, entry.color)
+					for property, color in colors do
+						if color == "accent" or color == "glow" or color == "rowselected" then
+							paint(instance, property, color, nil, true)
 						end
 					end
 				end
@@ -9405,7 +9579,7 @@ other:button({
 			removefrom(self, window.pressables, getself)
 			removefrom(self, library.scrolls, getself)
 			removefrom(self, library.shines, function(shine)
-				return shine.instance
+				return shine.parent
 			end)
 			removefrom(self, hotkeys, function(hotkey)
 				return hotkey.border
@@ -9433,7 +9607,7 @@ other:button({
 				end
 			end
 			for _, instance in instances do
-				painted[instance], library.scopes[instance] = nil, nil
+				library.forget(instance)
 				instance:Destroy()
 			end
 			for index = #library.connections, 1, -1 do
@@ -10432,7 +10606,11 @@ end
 			end
 		end
 
-		self.gui.Enabled = shown ~= nil
+		if self.gui.Enabled ~= (shown ~= nil) then
+			self.gui.Enabled = shown ~= nil
+			library.clearhovers()
+			library.updateshines()
+		end
 		if not shown then
 			return
 		end
@@ -10573,6 +10751,7 @@ function library:unload()
 		task.spawn(callback)
 	end
 	table.clear(library.unloadcallbacks)
+	library.hidetooltip() -- one that's still waiting would stay on the screen
 
 	for _, connection in library.connections do
 		connection:Disconnect()
@@ -10620,6 +10799,8 @@ function library:unload()
 	library.editor = nil
 	table.clear(hotkeys)
 	table.clear(painted)
+	table.clear(fades)
+	table.clear(hovering)
 	table.clear(themehooks)
 	table.clear(hotkeyhooks)
 
