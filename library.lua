@@ -48,6 +48,7 @@ local library = {
 	notificationtime = 5, -- how many seconds they stay
 	notificationstyles = { "bar", "side", "line", "compact", "timer", "log" },
 	notificationstyle = "bar", -- change it with setnotificationstyle
+	shownotifications = true,
 	scriptnotifications = true, -- shows which extensions were loaded and unloaded
 	theme = {
 		-- the colors of the default preset are added below
@@ -905,20 +906,30 @@ local function fadetext(label, color)
 	paint(label, "TextColor3", color, hovertween)
 end
 
--- what the mouse is on right now, with the function to call when it leaves
+-- what roblox says the mouse is on, it doesn't always tell when the mouse leaves, like when the ui closes under it
+-- so every frame these are compared with where the mouse really is, and only what it's on is lit
 local hovering = {}
 
--- roblox doesn't tell when the mouse leaves something that's hidden under it, like when the ui closes
--- so this ends the hover of everything that can't be seen anymore
-function library.clearhovers()
-	for frame, onhover in hovering do
+function library.updatehovers()
+	local mouse
+	for frame, hover in hovering do
+		mouse = mouse or userinputservice:GetMouseLocation() - guiservice:GetGuiInset()
 		local gui = frame:FindFirstAncestorOfClass("ScreenGui")
-		if not gui or not gui.Enabled or not isshown(frame, gui) then
-			hovering[frame] = nil
-			onhover(false)
+		local isover = gui ~= nil
+			and gui.Enabled
+			and isinside(frame, mouse)
+			and isshown(frame, gui)
+			and not iscovered(hover.window, frame, mouse)
+		if hover.isover ~= isover then
+			hover.isover = isover
+			hover.onhover(isover)
+		end
+		if not gui then
+			hovering[frame] = nil -- it's in the storage or was destroyed
 		end
 	end
 end
+connect(runservice.RenderStepped, library.updatehovers)
 
 -- call it before destroying something, otherwise the library keeps it in memory
 function library.forget(instance)
@@ -948,8 +959,10 @@ local function listenpress(window, frame, onhover, onpress, isdrag)
 		end
 
 		if input.UserInputType == Enum.UserInputType.MouseMovement then
-			hovering[frame] = onhover
-			onhover(true)
+			if not hovering[frame] then
+				hovering[frame] = { window = window, onhover = onhover, isover = false }
+			end
+			library.updatehovers()
 		elseif ispressed(input) then
 			local istouch = input.UserInputType == Enum.UserInputType.Touch
 			if istouch and not isdrag and frame:FindFirstAncestorOfClass("ScrollingFrame") then
@@ -961,9 +974,12 @@ local function listenpress(window, frame, onhover, onpress, isdrag)
 	end)
 
 	connect(frame.InputEnded, function(input)
-		if input.UserInputType == Enum.UserInputType.MouseMovement and hovering[frame] then
+		local hover = hovering[frame]
+		if input.UserInputType == Enum.UserInputType.MouseMovement and hover then
 			hovering[frame] = nil
-			onhover(false)
+			if hover.isover then
+				onhover(false)
+			end
 		end
 	end)
 end
@@ -1115,7 +1131,7 @@ local function closepopup(window, keep)
 			if state == Enum.PlaybackState.Completed and popup.clip.Parent then
 				popup.clip.Visible = false
 				popup.clip.Parent = popup.window.storage
-				library.clearhovers()
+				library.updatehovers()
 			end
 		end)
 	end
@@ -5958,7 +5974,7 @@ function tabclass:select()
 	end
 	updatetab(self)
 	if previous ~= self then
-		library.clearhovers()
+		library.updatehovers()
 		library.updateshines()
 	end
 end
@@ -6328,7 +6344,7 @@ local function updatevisibility()
 	end
 
 	if library.notificationgui then
-		library.notificationgui.Enabled = not library.ismenuopen
+		library.notificationgui.Enabled = library.shownotifications and not library.ismenuopen
 	end
 	for _, notification in library.notifications do
 		notification.frame.Active = library.open
@@ -6337,7 +6353,7 @@ local function updatevisibility()
 	if not library.open or library.ismenuopen then
 		library.hidebars()
 	end
-	library.clearhovers()
+	library.updatehovers()
 	library.updateshines()
 end
 
@@ -6535,6 +6551,7 @@ do
 		content.ClipsDescendants = true
 
 		local overlay = setmetatable({
+			name = name,
 			gui = gui,
 			holder = createholder("Frame"),
 			group = createholder("CanvasGroup"),
@@ -6568,6 +6585,7 @@ do
 	function library:panel(options)
 		local width, height = options.width or 200, options.height or 100
 		local panel = createoverlay(options.name, options.position or Vector2.new(10, 200), width, height, {})
+		panel.ispanel = true -- the script has its own options for it
 		function panel.update() end
 		function panel.draw() end
 
@@ -7330,6 +7348,33 @@ do
 		function overlay.update() end
 		function overlay.draw() end
 
+		-- its own options in the ui settings
+		function overlay.addoptions(settings)
+			settings:slider({
+				name = "size",
+				min = 100,
+				max = 500,
+				step = 10,
+				default = size,
+				suffix = "px",
+				callback = function(value)
+					overlay:setsize(value)
+				end,
+			})
+			settings:slider({
+				name = "range",
+				min = 25,
+				max = 600,
+				step = 5,
+				default = range,
+				suffix = " studs",
+				tooltip = "how far it shows from you to its side",
+				callback = function(value)
+					overlay:setrange(value)
+				end,
+			})
+		end
+
 		for _, instance in workspace:GetDescendants() do
 			addpart(instance)
 		end
@@ -7619,6 +7664,12 @@ do
 			end
 		end
 	end)
+
+	-- shows or hides every message, they still count down while they're hidden
+	function library:setnotifications(isshown)
+		library.shownotifications = isshown
+		updatevisibility()
+	end
 
 	-- shows a message in a corner, also while the ui is closed
 	-- options are title, text, duration in seconds and style, click it while the ui is open to close it early
@@ -8215,7 +8266,7 @@ function library:window(options)
 	local minsize = options.minsize or Vector2.new(360, 260)
 	local maxsize = options.maxsize or Vector2.new(1000, 800)
 	-- every script starts at the same size
-	local size = Vector2.new(560, 440):Max(minsize):Min(maxsize)
+	local size = Vector2.new(588, 506):Max(minsize):Min(maxsize)
 	local viewport = workspace.CurrentCamera.ViewportSize
 
 	local position = Vector2.new(
@@ -9035,6 +9086,110 @@ do
 		})
 	end
 
+	-- everything that's shown over the game, each one is a toggle with its options behind the dots
+	-- a script that has a section for one of them keeps its own options
+	local function addoverlays(section, names)
+		for _, overlay in library.overlays do
+			local name = overlay.name == "hotkeys" and "hotkey list" or overlay.name
+			if overlay.ispanel or overlay == library.mobile or names[name] then
+				continue
+			end
+
+			local settings = section
+				:toggle({
+					name = name,
+					default = overlay.enabled,
+					callback = function(value)
+						overlay:setvisible(value)
+					end,
+				})
+				:settings()
+			settings:dropdown({
+				name = "shows",
+				items = overlay.allparts,
+				default = overlay.parts,
+				multi = true,
+				callback = function(parts)
+					overlay:setparts(parts)
+				end,
+			})
+			if overlay.addoptions then
+				overlay.addoptions(settings)
+			end
+			settings:slider({
+				name = "opacity",
+				min = 10,
+				max = 100,
+				default = overlay.opacity,
+				suffix = "%",
+				callback = function(value)
+					overlay:setopacity(value)
+				end,
+			})
+		end
+
+		local settings = section
+			:toggle({
+				name = "notifications",
+				default = library.shownotifications,
+				callback = function(value)
+					library:setnotifications(value)
+				end,
+			})
+			:settings()
+		settings:dropdown({
+			name = "corner",
+			items = library.notificationspots,
+			default = library.notificationspot,
+			callback = function(spot)
+				library:setnotificationspot(spot)
+				if not library.isloading then
+					library:notify({ title = "notifications", text = "they show here now", duration = 3 })
+				end
+			end,
+		})
+		settings:dropdown({
+			name = "style",
+			items = library.notificationstyles,
+			default = library.notificationstyle,
+			callback = function(style)
+				if not style then
+					return
+				end
+				library:setnotificationstyle(style)
+				if not library.isloading then
+					library:notify({ title = "notifications", text = "they look like this now", duration = 3 })
+				end
+			end,
+		})
+		settings:slider({
+			name = "time",
+			min = 1,
+			max = 15,
+			default = library.notificationtime,
+			suffix = "s",
+			callback = function(seconds)
+				library.notificationtime = seconds
+			end,
+		})
+		settings:toggle({
+			name = "script notifications",
+			default = library.scriptnotifications,
+			tooltip = "shows which extensions were loaded or unloaded, and the ones that are running",
+			callback = function(value)
+				library.scriptnotifications = value
+			end,
+		})
+
+		section:toggle({
+			name = "mobile buttons",
+			default = library.ismobile,
+			callback = function(value)
+				library:mobilebuttons():setvisible(value)
+			end,
+		})
+	end
+
 	-- fills the ui settings subtab with what a script didn't add itself
 	local function addsettings(window, tab)
 		local names, defaults = table.clone(tab.sectionnames or {}), {}
@@ -9112,68 +9267,26 @@ do
 					end,
 				})
 			end
-			menu:dropdown({
-				name = "notifications",
-				items = library.notificationspots,
-				default = library.notificationspot,
-				callback = function(spot)
-					library:setnotificationspot(spot)
-					if not library.isloading then
-						library:notify({ title = "notifications", text = "they show here now", duration = 3 })
-					end
-				end,
-			})
-			menu:slider({
-				name = "notification time",
-				min = 1,
-				max = 15,
-				default = library.notificationtime,
-				suffix = "s",
-				callback = function(seconds)
-					library.notificationtime = seconds
-				end,
-			})
-			menu:dropdown({
-				name = "notification style",
-				items = library.notificationstyles,
-				default = library.notificationstyle,
-				callback = function(style)
-					if not style then
-						return
-					end
-					library:setnotificationstyle(style)
-					if not library.isloading then
-						library:notify({ title = "notifications", text = "they look like this now", duration = 3 })
-					end
-				end,
-			})
 			menu:toggle({
-				name = "script notifications",
-				default = library.scriptnotifications,
-				tooltip = "shows which extensions were loaded or unloaded, and the ones that are running",
-				callback = function(value)
-					library.scriptnotifications = value
-				end,
-			})
-		end
-		if not names.shine then
-			local shine = add("shine")
-			shine:toggle({
 				name = "shine",
 				default = library.shineenabled,
 				callback = function(value)
 					library:setshine(value)
 				end,
 			})
-			shine:dropdown({
-				name = "shows on",
-				items = { "accent bar", "title", "groupboxes", "overlays", "notifications" },
-				default = library.shineparts,
-				multi = true,
-				callback = function(parts)
-					library:setshineparts(parts)
-				end,
-			})
+				:settings()
+				:dropdown({
+					name = "shows on",
+					items = { "accent bar", "title", "groupboxes", "overlays", "notifications" },
+					default = library.shineparts,
+					multi = true,
+					callback = function(parts)
+						library:setshineparts(parts)
+					end,
+				})
+		end
+		if not names.overlays then
+			addoverlays(add("overlays", "right"), names)
 		end
 		if not names.background then
 			local styles = { "none", "pattern" }
@@ -9221,15 +9334,6 @@ do
 				end,
 			})
 			status = images:label("png or jpg, like a catbox link")
-		end
-		if not names.mobile then
-			add("mobile"):toggle({
-				name = "mobile buttons",
-				default = library.ismobile,
-				callback = function(value)
-					library:mobilebuttons():setvisible(value)
-				end,
-			})
 		end
 		tab.defaults = defaults
 	end
@@ -10608,7 +10712,7 @@ end
 
 		if self.gui.Enabled ~= (shown ~= nil) then
 			self.gui.Enabled = shown ~= nil
-			library.clearhovers()
+			library.updatehovers()
 			library.updateshines()
 		end
 		if not shown then
