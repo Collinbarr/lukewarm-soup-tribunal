@@ -7020,6 +7020,7 @@ do
 	end
 
 	-- shows the title, uid, build, fps, ping and time at the top of the screen
+	-- it's off until its toggle is on like the other overlays, options.enabled starts it on
 	-- options are title, accenttitle and build, see overlayclass for what it can do
 	function library:watermark(options)
 		options = options or {}
@@ -7027,6 +7028,7 @@ do
 		local position = Vector2.new((viewport.X - 200) / 2, 10)
 		local allparts = { "title", "uid", "build", "fps", "ping", "time" }
 		local overlay = createoverlay("watermark", position, 200, watermarkheight, allparts)
+		overlay.enabled = options.enabled == true
 		if viewport.X < 700 then
 			overlay.parts = { "title", "fps" } -- all of it doesn't fit on a phone
 		end
@@ -7219,10 +7221,11 @@ do
 	end
 
 	-- a list of the hotkeys that are active right now, "inactive" is a part that shows the others too
-	function library:hotkeylist()
+	function library:hotkeylist(options)
 		local viewport = workspace.CurrentCamera.ViewportSize
 		local position = Vector2.new(10, math.floor(viewport.Y * 0.4))
 		local overlay = createoverlay("hotkeys", position, listwidth, listheader, { "key", "mode", "inactive" })
+		overlay.enabled = options ~= nil and options.enabled == true
 		overlay.parts = { "key", "mode" }
 
 		local title = createlabel(overlay.content, "hotkeys", "text")
@@ -7351,6 +7354,8 @@ do
 		local white, margin, lineheight = Color3.new(1, 1, 1), 24, 11 -- the margin is where the sparks are
 		local position = Vector2.new((viewport.X - 200) / 2, math.floor(viewport.Y / 2) + 14)
 		local overlay = createoverlay("indicator", position, 200, 40, { "sparks", "hotkeys" }, true)
+		overlay.enabled = options.enabled == true
+		overlay.parts = { "sparks" } -- only the name, the hotkeys under it can be turned on
 		overlay.ismiddle = true -- it stays at the same distance from the crosshair
 		overlay.gui.DisplayOrder = toporder
 		overlay.animation, overlay.speed = "flow", 100
@@ -7630,6 +7635,7 @@ do
 		local localplayer = players.LocalPlayer
 		local size, range = 200, 150
 		local overlay = createoverlay("radar", Vector2.new(10, 70), size, size, { "map", "players" })
+		overlay.enabled = options.enabled == true
 		overlay.content.Active = false
 
 		local map = create("Frame", {
