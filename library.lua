@@ -46,6 +46,9 @@ local library = {
 	notificationspots = { "bottom right", "bottom left", "top right", "top left" },
 	notificationspot = "bottom right", -- change it with setnotificationspot
 	notificationtime = 5, -- how many seconds they stay
+	notificationstyles = { "bar", "side", "line", "compact", "timer", "log" },
+	notificationstyle = "bar", -- change it with setnotificationstyle
+	scriptnotifications = true, -- shows which extensions were loaded and unloaded
 	theme = {
 		-- the colors of the default preset are added below
 		shine = Color3.fromRGB(255, 255, 255),
@@ -7168,7 +7171,9 @@ do
 	local notificationmargin = 16 -- space to the corner of the screen
 	local notificationgap = 8
 	local maxnotifications = 6 -- the oldest one leaves when there are more
-	local hiddenx = notificationwidth + shadowsize -- far enough to the right that its shadow is off the screen too
+	local maxrowwidth = 420 -- the compact and log styles are as wide as their text until here
+	local lineheight, rowgap = 20, 8 -- of those two styles
+	local timerdelay = 0.1 -- how often the timer style shows a new time
 	local notifications = library.notifications
 
 	local notificationclass = {}
@@ -7181,20 +7186,160 @@ do
 			local notification = notifications[index]
 			if not notification.isclosing then
 				notification.y.goal = y
-				y = y + notification.height + notificationgap
+				y = y + notification.height + (notification.gap or notificationgap)
 			end
 		end
 	end
 
-	-- fits the height to the text, which also changes when the font finishes loading
-	local function resizenotification(notification)
-		local height = accentheight + headerheight + 4 -- 4 for the borders
+	-- the title and the text under it, the styles with a box around them start with this
+	local function addtexts(notification, surface, options, x, y)
+		local title = createlabel(surface, options.title or "spectral", "text")
+		title.FontFace = library.boldfont
+		title.Position = UDim2.fromOffset(x, y)
+		title.Size = UDim2.new(1, -x - edge, 0, headerheight)
+		title.TextTruncate = Enum.TextTruncate.AtEnd
+		notification.title = title
+
+		if options.text then
+			local label = createlabel(surface, options.text, "textdim")
+			label.Position = UDim2.fromOffset(x, y + headerheight)
+			label.Size = UDim2.new(1, -x - edge, 0, 400) -- tall enough to measure all of the text
+			label.TextWrapped = true
+			label.TextYAlignment = Enum.TextYAlignment.Top
+			notification.label = label
+		end
+	end
+
+	-- the title and the text next to each other, for the styles that are as wide as their text
+	local function addrow(notification, surface, options, x)
+		local title = createlabel(surface, options.title or "spectral", "accent")
+		title.FontFace = library.boldfont
+		title.Position = UDim2.fromOffset(x, 0)
+		title.Size = UDim2.fromOffset(maxrowwidth, lineheight)
+		notification.title = title
+
+		if options.text then
+			local label = createlabel(surface, options.text, "text")
+			label.TextWrapped = true
+			label.TextYAlignment = Enum.TextYAlignment.Top
+			notification.label = label
+		end
+	end
+
+	local function measurebox(notification, extra)
+		local height = headerheight + extra + 4 -- 4 for the borders
 		if notification.label then
 			height = height + math.ceil(notification.label.TextBounds.Y) + edge
 		end
-		if height ~= notification.height then
-			notification.height = height
-			notification.frame.Size = UDim2.fromOffset(notificationwidth, height)
+		return notificationwidth, height
+	end
+
+	local function measurerow(notification, x)
+		local title, label = notification.title, notification.label
+		local width, height = x + math.ceil(title.TextBounds.X), lineheight
+		if label then
+			local left = width + rowgap
+			local top = (lineheight - textsize) / 2
+			label.Position = UDim2.fromOffset(left, top)
+			label.Size = UDim2.fromOffset(math.max(maxrowwidth - left, 100), 400)
+			width = left + math.ceil(label.TextBounds.X)
+			height = math.max(height, math.ceil(label.TextBounds.Y) + top * 2)
+		end
+		return width, height
+	end
+
+	local function createbox()
+		return createpanelframe(library.notificationgui, Vector2.zero, Vector2.new(notificationwidth, 0))
+	end
+
+	local bottombar = UDim2.new(0, 0, 1, -accentheight)
+
+	-- how they can look, each one makes the frame and returns a function that measures it
+	-- notification.bar gets smaller as time runs out, from its size to notification.barend
+	local styles = {
+		bar = function(notification, options)
+			local frame, surface, bar = createbox()
+			notification.frame, notification.bar = frame, bar
+			notification.barend = UDim2.fromOffset(0, accentheight)
+			addtexts(notification, surface, options, edge, accentheight)
+			return function()
+				return measurebox(notification, accentheight)
+			end
+		end,
+
+		side = function(notification, options)
+			local frame, surface, bar = createbox()
+			bar.Size = UDim2.new(0, accentheight, 1, 0)
+			local gradient = bar:FindFirstChildWhichIsA("UIGradient", true)
+			if gradient then
+				gradient.Rotation = 90
+			end
+			notification.frame, notification.bar, notification.isupright = frame, bar, true
+			notification.barend = UDim2.fromOffset(accentheight, 0)
+			addtexts(notification, surface, options, accentheight + edge, 0)
+			return function()
+				return measurebox(notification, 0)
+			end
+		end,
+
+		line = function(notification, options)
+			local frame, surface, bar = createbox()
+			bar.Position = bottombar
+			notification.frame, notification.bar = frame, bar
+			notification.barend = UDim2.fromOffset(0, accentheight)
+			addtexts(notification, surface, options, edge, 0)
+			paint(notification.title, "TextColor3", "accent")
+			return function()
+				return measurebox(notification, accentheight)
+			end
+		end,
+
+		compact = function(notification, options)
+			local frame, surface, bar = createbox()
+			bar.Position = bottombar
+			notification.frame, notification.bar = frame, bar
+			notification.barend = UDim2.fromOffset(0, accentheight)
+			addrow(notification, surface, options, edge)
+			return function()
+				local width, height = measurerow(notification, edge)
+				return width + edge + 4, height + accentheight + 4 -- 4 for the borders
+			end
+		end,
+
+		timer = function(notification, options)
+			local frame, surface, bar = createbox()
+			notification.frame, notification.bar = frame, bar
+			addtexts(notification, surface, options, edge, accentheight)
+			local timer = createlabel(surface, "", "textdim")
+			timer.Position = UDim2.fromOffset(edge, accentheight)
+			timer.Size = UDim2.new(1, -edge * 2, 0, headerheight)
+			timer.TextXAlignment = Enum.TextXAlignment.Right
+			notification.timer, notification.title.Size = timer, UDim2.new(1, -edge * 2 - 40, 0, headerheight)
+			return function()
+				return measurebox(notification, accentheight)
+			end
+		end,
+
+		-- only text, straight on the screen
+		log = function(notification, options)
+			notification.frame = create("Frame", {
+				BackgroundTransparency = 1,
+				Parent = library.notificationgui,
+			})
+			notification.gap = 2
+			addrow(notification, notification.frame, options, 0)
+			return function()
+				return measurerow(notification, 0)
+			end
+		end,
+	}
+
+	-- fits the size to the text, which also changes when the font finishes loading
+	local function resizenotification(notification)
+		local width, height = notification.measure()
+		if width ~= notification.width or height ~= notification.height then
+			notification.width, notification.height = width, height
+			notification.frame.Size = UDim2.fromOffset(width, height)
 			layoutnotifications()
 		end
 	end
@@ -7222,11 +7367,19 @@ do
 		end
 	end
 
+	-- how the next ones look, one of library.notificationstyles
+	function library:setnotificationstyle(style)
+		if not styles[style] then
+			error("there is no notification style called " .. tostring(style), 2)
+		end
+		library.notificationstyle = style
+	end
+
 	-- slides it out, the ones above it move down
 	function notificationclass:close()
 		if not self.isclosing then
 			self.isclosing = true
-			self.x.goal = hiddenx + notificationmargin
+			self.x.goal = self.width + shadowsize + notificationmargin -- its shadow leaves the screen too
 			layoutnotifications()
 		end
 	end
@@ -7241,7 +7394,9 @@ do
 
 	local function removenotification(index)
 		local notification = table.remove(notifications, index)
-		notification.shinetween:Cancel()
+		if notification.shinetween then
+			notification.shinetween:Cancel()
+		end
 		for shineindex, shine in library.shines do
 			if shine.instance == notification.shine then
 				table.remove(library.shines, shineindex)
@@ -7267,6 +7422,10 @@ do
 			if now >= notification.closesat then
 				notification:close()
 			end
+			if notification.timer and now >= notification.nexttime and notification.closesat < math.huge then
+				notification.nexttime = now + timerdelay
+				notification.timer.Text = string.format("%.1fs", math.max(notification.closesat - now, 0))
+			end
 
 			local ismovingx = stepspring(notification.x, delta)
 			local ismovingy = stepspring(notification.y, delta)
@@ -7279,51 +7438,41 @@ do
 	end)
 
 	-- shows a message in a corner, also while the ui is closed
-	-- options are title, text and duration in seconds, click it while the ui is open to close it early
+	-- options are title, text, duration in seconds and style, click it while the ui is open to close it early
 	function library:notify(options)
+		local style = styles[options.style or library.notificationstyle]
+		if not style then
+			error("there is no notification style called " .. tostring(options.style), 2)
+		end
 		if not library.notificationgui then
 			library.notificationgui = creategui(windoworder + 1)
 		end
 
 		local duration = options.duration or library.notificationtime
-		local frame, surface, bar = createpanelframe(
-			library.notificationgui,
-			Vector2.zero,
-			Vector2.new(notificationwidth, 0)
-		)
-		frame.Name = "notification"
-
-		local title = createlabel(surface, options.title or "spectral", "text")
-		title.FontFace = library.boldfont
-		title.Position = UDim2.fromOffset(edge, accentheight)
-		title.Size = UDim2.new(1, -edge * 2, 0, headerheight)
-		title.TextTruncate = Enum.TextTruncate.AtEnd
-
 		local notification = setmetatable({
-			frame = frame,
+			width = 0,
 			height = 0,
 			closesat = os.clock() + duration,
-			x = createspring(hiddenx),
+			nexttime = 0,
 			y = createspring(notificationmargin),
 		}, notificationclass)
+		notification.measure = style(notification, options)
+		local frame, bar = notification.frame, notification.bar
+		frame.Name = "notification"
 
-		if options.text then
-			local label = createlabel(surface, options.text, "textdim")
-			label.Position = UDim2.fromOffset(edge, accentheight + headerheight)
-			label.Size = UDim2.new(1, -edge * 2, 0, 400) -- tall enough to measure all of the text
-			label.TextWrapped = true
-			label.TextYAlignment = Enum.TextYAlignment.Top
-			notification.label = label
+		for _, label in { notification.title, notification.label } do
 			label:GetPropertyChangedSignal("TextBounds"):Connect(function()
 				resizenotification(notification)
 			end)
 		end
 
-		-- the bar on top shrinks back to the left as time runs out, the shine stays on what's left of it
-		notification.shine, notification.shinetween =
-			createshine(bar, sectionshinewidth, sectionshineglow, "notifications")
-		if duration < math.huge then
-			animate(bar, TweenInfo.new(duration, Enum.EasingStyle.Linear), { Size = UDim2.fromOffset(0, accentheight) })
+		-- the shine stays on what's left of the bar
+		if bar and not notification.isupright then
+			notification.shine, notification.shinetween =
+				createshine(bar, sectionshinewidth, sectionshineglow, "notifications")
+		end
+		if notification.barend and duration < math.huge then
+			animate(bar, TweenInfo.new(duration, Enum.EasingStyle.Linear), { Size = notification.barend })
 		end
 
 		frame.InputBegan:Connect(function(input)
@@ -7332,9 +7481,10 @@ do
 			end
 		end)
 
-		notification.x.goal = 0
 		notifications[#notifications + 1] = notification
 		resizenotification(notification)
+		notification.x = createspring(math.max(notification.width, notificationwidth) + shadowsize)
+		notification.x.goal = 0
 		placenotification(notification)
 
 		local count = 0
@@ -8809,6 +8959,28 @@ do
 					library.notificationtime = seconds
 				end,
 			})
+			menu:dropdown({
+				name = "notification style",
+				items = library.notificationstyles,
+				default = library.notificationstyle,
+				callback = function(style)
+					if not style then
+						return
+					end
+					library:setnotificationstyle(style)
+					if not library.isloading then
+						library:notify({ title = "notifications", text = "they look like this now", duration = 3 })
+					end
+				end,
+			})
+			menu:toggle({
+				name = "script notifications",
+				default = library.scriptnotifications,
+				tooltip = "shows which extensions were loaded or unloaded, and the ones that are running",
+				callback = function(value)
+					library.scriptnotifications = value
+				end,
+			})
 		end
 		if not names.shine then
 			local shine = add("shine")
@@ -8922,6 +9094,8 @@ do
 		local stylekeys = { "title", "effect", "color", "color2", "autoload" }
 		local effectsteps = 12 -- how many colors an effect is made of
 		local defaulttitle = "example" -- what extensions without a title are called
+		local announcedelay = 0.3
+		local maxnames = 6 -- how many scripts each row of the notification names
 		local newscript = [[
 -- title = "example"
 
@@ -9152,10 +9326,60 @@ other:button({
 			end
 		end
 
+		-- shows which scripts were loaded or unloaded and the ones that are running
+		-- everything that happens at about the same time is in one message, like the ones that load by themselves
+		local changes, iswaiting = {}, false
+		local function announce(name, change)
+			changes[name] = change
+			if iswaiting then
+				return
+			end
+			iswaiting = true
+			task.delay(announcedelay, function()
+				local lists, running = { loaded = {}, unloaded = {} }, {}
+				for changed, kind in changes do
+					table.insert(lists[kind], changed)
+				end
+				table.clear(changes)
+				iswaiting = false
+				if not library.scriptnotifications or library.windows[1] == nil then
+					return -- it's turned off or the library was unloaded
+				end
+
+				for loaded in library.extensions do
+					running[#running + 1] = loaded
+				end
+				local rows = {}
+				local function addlist(label, names)
+					table.sort(names)
+					local count = #names
+					if count > maxnames then
+						names = table.move(names, 1, maxnames, 1, {})
+						names[maxnames + 1] = "and " .. count - maxnames .. " more"
+					end
+					rows[#rows + 1] = label .. ": " .. table.concat(names, ", ")
+				end
+				for _, kind in { "loaded", "unloaded" } do
+					if #lists[kind] > 0 then
+						addlist(kind, lists[kind])
+					end
+				end
+				if #running == 0 then
+					rows[#rows + 1] = "none are running"
+				elseif #running > #lists.loaded then
+					addlist(#running .. " running", running)
+				end
+				library:notify({ title = "scripts", text = table.concat(rows, "\n") })
+			end)
+		end
+
 		-- removes the extension and its subtab
 		function extensionclass:unload()
 			if self.isunloaded then
 				return
+			end
+			if self.isrunning then
+				announce(self.name, "unloaded")
 			end
 			local window, owner = self.window, self.owner
 
@@ -9392,6 +9616,8 @@ other:button({
 				return false, problem
 			end
 			if not extension.isunloaded then
+				extension.isrunning = true
+				announce(name, "loaded")
 				loadvalues(extension)
 				if wasselected then
 					extension:select()
@@ -9894,7 +10120,7 @@ other:button({
 	end)()
 end
 
--- the esp preview, in a function of its own because luau only allows 200 locals in one
+-- the avatar preview, in a function of its own because luau only allows 200 locals in one
 (function()
 	local panelwidth = 250
 	local minpanel, maxpanel = Vector2.new(170, 220), Vector2.new(500, 800)
