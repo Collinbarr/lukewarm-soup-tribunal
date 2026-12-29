@@ -442,6 +442,7 @@ local library = {
 		[123974602339071] = "just a baseplate",
 		[72920620366355] = "operation one",
 		[7633926880] = "bloxstrike",
+		[358276974] = "apocalypse rising 2",
 	},
 }
 
