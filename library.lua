@@ -10810,6 +10810,8 @@ end
 	local panelwidth = 250
 	local minpanel, maxpanel = Vector2.new(170, 220), Vector2.new(500, 800)
 	local panelgap = 8 -- space between the window and the panel
+	local connectiongaps = { gap = panelgap, attached = -1, bridge = 12 } -- attached panels share the line between them
+	local bridgewidth = 96 -- when the panel is under the window, beside it it's as tall as the title
 	local snapdistance = 14 -- how close the panel has to be dragged to stick to the window again
 	local fieldofview = 26
 	local modelshare = 0.66 -- how much of the height the model fills until setview is called
@@ -11012,6 +11014,13 @@ end
 		self.isvisible = isvisible
 	end
 
+	-- how the panel is connected to the window: "gap", "attached" or "bridge"
+	function previewclass:setconnection(connection)
+		assert(connectiongaps[connection], "connection has to be gap, attached or bridge")
+		self.connection = connection
+		self.panel.gap = connectiongaps[connection]
+	end
+
 	local panelclass = {}
 
 	-- smaller on small screens, so it fits beside the window
@@ -11027,24 +11036,25 @@ end
 	end
 
 	-- next to the window, on the left when there's no room on the right and under it on a narrow screen
-	-- returns the position and how tall it should be there
+	-- returns the position, how tall it should be there and which side of the window that is
 	function panelclass:getdock()
 		local frame, screen = self.window.frame, self.gui.AbsoluteSize
 		local corner = frame.AbsolutePosition - self.window.gui.AbsolutePosition
 		local size, width = frame.AbsoluteSize, self.frame.Size.X.Offset
 
-		local right, left = corner.X + size.X + panelgap, corner.X - panelgap - width
+		local gap = self.gap
+		local right, left = corner.X + size.X + gap, corner.X - gap - width
 		if right + width <= screen.X then
-			return Vector2.new(right, corner.Y), size.Y
+			return Vector2.new(right, corner.Y), size.Y, "right"
 		elseif left >= 0 then
-			return Vector2.new(left, corner.Y), size.Y
+			return Vector2.new(left, corner.Y), size.Y, "left"
 		end
 
-		local under = corner.Y + size.Y + panelgap
+		local under = corner.Y + size.Y + gap
 		if under + minpanel.Y <= screen.Y then
-			return Vector2.new(corner.X, under), math.min(size.Y, screen.Y - under)
+			return Vector2.new(corner.X, under), math.min(size.Y, screen.Y - under), "under"
 		end
-		return Vector2.new(right, corner.Y), size.Y -- kept on the screen by place
+		return Vector2.new(right, corner.Y), size.Y, "right" -- kept on the screen by place
 	end
 
 	-- resizes the panel, until then it's as tall as the window
@@ -11063,6 +11073,104 @@ end
 			math.round(math.clamp(position.X, 0, math.max(limit.X, 0))),
 			math.round(math.clamp(position.Y, 0, math.max(limit.Y, 0)))
 		)
+	end
+
+	-- the piece between the window and the panel. it's over the lines along their edges, so they become one shape
+	function panelclass:createbridge()
+		local bridge = {}
+		for index, color in { "outline", "border", "surface", "accent" } do
+			bridge[color] = create("Frame", {
+				Name = "bridge",
+				BackgroundColor3 = color,
+				BorderSizePixel = 0,
+				Visible = false,
+				ZIndex = index + 1,
+				Parent = self.window.frame,
+			})
+		end
+		bridge.gradient = create("UIGradient", { Parent = bridge.accent })
+
+		-- the window's shadow would be on top of a panel that's attached to it, so it's cut off on that side
+		-- rest is the part of that side the panel doesn't reach
+		local shadow = self.window.frame.shadow
+		for name, image in { clip = shadow, rest = shadow:Clone() } do
+			bridge[name] = create("Frame", {
+				Name = "shadowclip",
+				BackgroundTransparency = 1,
+				ClipsDescendants = true,
+				ZIndex = 0,
+				Parent = self.window.frame,
+			})
+			image.Parent = bridge[name]
+		end
+		return bridge
+	end
+
+	-- side is where the panel is, without one nothing is connected
+	function panelclass:connect(side)
+		local gap, size, own = self.gap, self.window.frame.Size, self.frame.Size
+		if gap == panelgap then
+			side = nil
+		end
+		local isattached, isunder = gap < 0, side == "under"
+		local length = isunder and math.min(size.X.Offset, own.X.Offset) or math.min(size.Y.Offset, own.Y.Offset)
+		local iscut, panellength = side ~= nil and isattached, length
+		local colors = library.barcolors
+		local key = `{side} {gap} {length} {size.X.Offset} {size.Y.Offset}`
+		if self.connected == key and self.bridgecolors == colors then
+			return
+		end
+		self.connected, self.bridgecolors = key, colors
+		if not side and not self.bridge then
+			return
+		end
+		self.bridge = self.bridge or self:createbridge()
+
+		local bridge, start = self.bridge, 0
+		if not isattached then
+			start = isunder and math.floor((length - bridgewidth) / 2) or 0
+			length = isunder and bridgewidth or accentheight + headerheight + 4
+		end
+		-- inset is how far it is from the sides of the bridge, reach how far it goes over the window and the panel
+		local function place(part, inset, reach, thickness)
+			local from = side == "left" and -gap - reach or (isunder and size.Y.Offset or size.X.Offset) - reach
+			local across, along = gap + reach * 2, thickness or length - inset * 2
+			part.Visible = side ~= nil
+			part.Position = isunder and UDim2.fromOffset(start + inset, from) or UDim2.fromOffset(from, start + inset)
+			part.Size = isunder and UDim2.fromOffset(along, across) or UDim2.fromOffset(across, along)
+		end
+		place(bridge.outline, 0, 1)
+		place(bridge.border, 1, 2)
+		place(bridge.surface, 2, 2)
+		place(bridge.accent, 2, 2, accentheight)
+		bridge.accent.Visible = side ~= nil and not isunder
+		-- goes from the color one bar ends with to the one the other starts with
+		bridge.accent.BackgroundTransparency = 0
+		if colors then
+			bridge.gradient.Color = ColorSequence.new(colors[#colors], colors[1])
+			paint(bridge.accent, "BackgroundColor3", Color3.new(1, 1, 1))
+		else
+			bridge.gradient.Color = ColorSequence.new(Color3.new(1, 1, 1))
+			paint(bridge.accent, "BackgroundColor3", "accent")
+		end
+
+		local left = iscut and side == "left" and 0 or shadowsize
+		local right = iscut and side == "right" and 0 or shadowsize
+		local bottom = iscut and isunder and 0 or shadowsize
+		local wide, tall = size.X.Offset, size.Y.Offset
+		local function placeshadow(clip, x, y, width, height)
+			clip.Position, clip.Size = UDim2.fromOffset(x, y), UDim2.fromOffset(width, height)
+			clip.shadow.Position = UDim2.fromOffset(-shadowsize - x, -shadowsize - y)
+			clip.shadow.Size = UDim2.fromOffset(wide + shadowsize * 2, tall + shadowsize * 2)
+		end
+		placeshadow(bridge.clip, -left, -shadowsize, wide + left + right, tall + shadowsize + bottom)
+		bridge.rest.Visible = iscut
+		if isunder then
+			placeshadow(bridge.rest, panellength, tall, math.max(wide - panellength, 0) + shadowsize, shadowsize)
+		else
+			local x = side == "left" and -shadowsize or wide
+			placeshadow(bridge.rest, x, panellength, shadowsize, math.max(tall - panellength, 0) + shadowsize)
+		end
 	end
 
 	-- called while it's dragged, it moves along with the window until it's pulled away from it
@@ -11137,19 +11245,32 @@ end
 			library.updatehovers()
 			library.updateshines()
 		end
+		local isopen = shown ~= nil
+		if not isopen then
+			self:connect(nil)
+		end
 		shown = shown or self:getnew()
 		if not shown then
 			return
 		end
 
 		if self.isdocked then
-			local position, height = self:getdock()
+			self.gap = connectiongaps[shown.connection]
+			local position, height, side = self:getdock()
 			local width, size = self:getwidth(), self.frame.Size
 			if not self.isresized and (width ~= size.X.Offset or height ~= size.Y.Offset) then
 				self.frame.Size = UDim2.fromOffset(width, height)
-				position = self:getdock()
+				position, height, side = self:getdock()
 			end
 			self:place(position)
+			if isopen then
+				-- the edge of the screen can keep it away from the window
+				local place = self.frame.Position
+				local isbeside = math.abs(place.X.Offset - position.X) < 1 and math.abs(place.Y.Offset - position.Y) < 1
+				self:connect(isbeside and side or nil)
+			end
+		else
+			self:connect(nil)
 		end
 		if not self.isloading then
 			task.spawn(self.load, self)
@@ -11206,6 +11327,7 @@ end
 			subtitle = subtitle,
 			status = status,
 			isdocked = true,
+			gap = panelgap,
 			previews = {},
 			pressables = {},
 		}, {
@@ -11254,6 +11376,7 @@ end
 			title = options.title or self.name,
 			draw = options.draw,
 			isvisible = true,
+			connection = "gap",
 			angle = math.rad(200), -- turned a little to the side
 			waited = 0,
 			draws = 0,
