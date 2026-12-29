@@ -133,7 +133,7 @@ extension:section("other", "right"):slider({ name = "amount", min = 0, max = 10 
 
 ## configs and themes
 
-- the themes `default`, `light`, `chudvision`, `nixware`, `fatality`, `neverlose`, `onetap`, `aimware`, `primordial`, `havoc`, `evolve`, `pandora`, `interwebz`, `legendware`, `rifk7`, `iniuria` and `spirthack` are built in, `library:loadtheme("havoc")` switches to one
+- the themes `default`, `light`, `chudvision`, `nixware`, `fatality`, `neverlose`, `onetap`, `aimware`, `primordial`, `havoc`, `evolve`, `pandora`, `interwebz`, `legendware`, `rifk7`, `iniuria`, `spirthack`, `airflow`, `interium`, `monolith`, `plaguecheat`, `rawetrip`, `memesense`, `midnight`, `weave`, `osiris` and `sensum` are built in, `library:loadtheme("havoc")` switches to one
 - `library:setbar({ Color3.new(1, 0, 0), Color3.new(0, 0, 1) })` makes the line on top of windows fade between colors, like the fatality and pandora themes do. it's saved with themes, and `library:setbar()` goes back to the accent color
 - the first window always has an `extensions` and a `configs` tab at the bottom, scripts don't have to add them. `window:tab("configs")` returns it, and `:subtab("ui settings")` on that is the place for a script's own settings. a section called `menu`, `overlays`, `background`, `editor background` or `images` there replaces the built in one
 - `subtab:configmenu()` and `subtab:thememenu()` fill another tab with the same menus
