@@ -6655,30 +6655,6 @@ do
 	local radarheight = 2500 -- how far above you the map is seen from, the sky's haze hides it from further away
 	local terrainpixels = 128 -- the size of the terrain picture
 
-	-- an arrow that points up, white with a dark edge
-	local function drawarrow(size)
-		local pixels = buffer.create(size * size * 4)
-		local function getdistance(x, y, x1, y1, x2, y2) -- to a line, positive on its left side
-			local dx, dy = x2 - x1, y2 - y1
-			return (dx * (y - y1) - dy * (x - x1)) / math.sqrt(dx * dx + dy * dy)
-		end
-		for y = 0, size - 1 do
-			for x = 0, size - 1 do
-				local side, down = math.abs((x + 0.5) / size - 0.5), (y + 0.5) / size
-				local outer = getdistance(side, down, 0, 0.04, 0.4, 0.94)
-				local lower = getdistance(side, down, 0.4, 0.94, 0, 0.74)
-				local inside = math.min(outer, lower) * size
-				local index = (y * size + x) * 4
-				local shade = math.clamp(inside - size * 0.07, 0, 1) * 255
-				buffer.writeu8(pixels, index, shade)
-				buffer.writeu8(pixels, index + 1, shade)
-				buffer.writeu8(pixels, index + 2, shade)
-				buffer.writeu8(pixels, index + 3, math.clamp(inside + 0.5, 0, 1) * 255)
-			end
-		end
-		return pixels
-	end
-
 	-- the map from above with you in the middle, up is always north and only your arrow turns
 	-- it's made from copies of the parts around you, so it looks the same as the real map
 	-- options are size in pixels, range in studs from the middle to the side, getself and getplayers
@@ -6737,24 +6713,42 @@ do
 			return nil
 		end
 
+		-- you, the only thing that turns
 		local arrow = create("ImageLabel", {
 			Name = "arrow",
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			BackgroundTransparency = 1,
-			ImageColor3 = "text",
+			Image = getimage("arrow.png", ""),
 			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(26, 26),
+			ZIndex = 6,
+			Parent = overlay.content,
+		})
+		create("ImageLabel", {
+			Name = "fill",
+			BackgroundTransparency = 1,
+			Image = getimage("arrowfill.png", ""),
+			ImageColor3 = "accent",
+			Size = UDim2.fromScale(1, 1),
+			ZIndex = 7,
+			Parent = arrow,
+		})
+
+		-- stays at the top because the map never turns
+		local north = create("TextLabel", {
+			Name = "north",
+			AnchorPoint = Vector2.new(0.5, 0),
+			BackgroundTransparency = 1,
+			FontFace = library.boldfont,
+			Position = UDim2.new(0.5, 0, 0, 4),
 			Size = UDim2.fromOffset(16, 16),
+			Text = "N",
+			TextColor3 = "text",
+			TextSize = textsize,
 			ZIndex = 5,
 			Parent = overlay.content,
 		})
-		local arrowimage = createimage(Vector2.new(64, 64), arrow)
-		if arrowimage then
-			arrowimage:WritePixelsBuffer(Vector2.zero, Vector2.new(64, 64), drawarrow(64))
-		else
-			arrow.Size = UDim2.fromOffset(6, 6) -- a square is better than nothing
-			arrow.BackgroundTransparency = 0
-			paint(arrow, "BackgroundColor3", "text")
-		end
+		create("UIStroke", { Color = Color3.new(0, 0, 0), Transparency = 0.3, Parent = north })
 
 		-- the map is twice as big as the radar and only moves, it's drawn again when you get close to its side
 		local center = nil -- where the middle of the map is
