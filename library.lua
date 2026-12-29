@@ -11149,7 +11149,12 @@ end
 		bridge.accent.BackgroundTransparency = 0
 		if colors then
 			bridge.gradient.Color = ColorSequence.new(colors[#colors], colors[1])
-			paint(bridge.accent, "BackgroundColor3", Color3.new(1, 1, 1))
+			-- white isn't from the theme, so the theme leaves it alone until it's painted again
+			local colorsused = painted[bridge.accent]
+			if colorsused then
+				colorsused.BackgroundColor3 = nil
+			end
+			bridge.accent.BackgroundColor3 = Color3.new(1, 1, 1)
 		else
 			bridge.gradient.Color = ColorSequence.new(Color3.new(1, 1, 1))
 			paint(bridge.accent, "BackgroundColor3", "accent")
