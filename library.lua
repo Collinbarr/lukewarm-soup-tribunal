@@ -39,6 +39,7 @@ local library = {
 	locked = false, -- nothing can be moved or resized while it's locked, change it with setlocked
 	grips = {}, -- the corners that resize things
 	scrolls = {}, -- the pages that can scroll
+	defaults = {}, -- what each option was at the start, as text
 	options = {}, -- every option that's saved in configs, by where it is in the ui
 	entries = {}, -- every option and button, for the search and tooltips
 	riskylabels = {}, -- the names of options with risky = true, they have a color of their own
@@ -1172,6 +1173,25 @@ local function createpopup(window, button, height, update)
 	return popup
 end
 
+-- remembers what new options start with, before a config or a person changes them
+local newoptions = {}
+function library.readdefaults()
+	for flag, option in newoptions do
+		local isread, saved = pcall(option.getsaved, option)
+		library.defaults[flag] = isread and saved ~= nil and httpservice:JSONEncode(saved) or nil
+	end
+	table.clear(newoptions)
+end
+
+-- makes configs save something of your own, option has getsaved(self), which returns its value, and setsaved(self, value)
+function library:addoption(flag, option)
+	library.options[flag] = option
+	if not next(newoptions) then
+		task.defer(library.readdefaults) -- most options get their value after this
+	end
+	newoptions[flag] = option
+end
+
 -- remembers an option so configs can save it, unless it or its section has save = false
 local function addoption(section, options, option)
 	if options.save == false or section.save == false then
@@ -1183,7 +1203,7 @@ local function addoption(section, options, option)
 		count = count + 1
 		flag = section.path .. "/" .. options.name .. " " .. count
 	end
-	library.options[flag] = option
+	library:addoption(flag, option)
 
 	local extension = library.scopes[section.body]
 	if extension then
@@ -5835,7 +5855,10 @@ do
 	local bars = {} -- the window of each scroll
 	local shownbars = {}
 	local function updatebars(position)
-		if library.ismobile or userinputservice:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+		if not library.open or library.ismobile then
+			return -- the mouse moves all the time in a game, this would cost frames there
+		end
+		if userinputservice:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
 			return
 		end
 		for scroll, window in bars do
@@ -8252,6 +8275,7 @@ do
 
 	-- gives options their values, canload can leave some out, returns how many got one
 	local function setvalues(values, canload)
+		library.readdefaults()
 		local count = 0
 		library.isloading = true -- callbacks can check it
 		for flag, option in table.clone(library.options) do
@@ -8276,30 +8300,52 @@ do
 		return setvalues(values)
 	end
 
-	-- codes are for sharing: the invite, an empty line and then what's in the file, with a line for each value
+	-- codes are for sharing: the invite, an empty line and then everything packed into letters and numbers
 	library.invite = "discord.gg/spectralscripts"
+	local zstd, packlevel, longestcode = nil, 22, 8000000
+	local isfound, encoder = pcall(function()
+		zstd = Enum.CompressionAlgorithm.Zstd
+		return cloneref(game:GetService("EncodingService"))
+	end)
+	encoder = isfound and encoder or nil
+
 	local function createcode(kind, values)
 		values.type = kind
-		local keys = {}
-		for key in values do
-			keys[#keys + 1] = key
-		end
-		table.sort(keys)
+		local text = httpservice:JSONEncode(values)
+		local ispacked, code = pcall(function()
+			local packed = encoder:CompressBuffer(buffer.fromstring(text), zstd, packlevel)
+			return buffer.tostring(encoder:Base64Encode(packed))
+		end)
+		return library.invite .. "\n\n" .. (ispacked and code or text)
+	end
 
-		local lines = {}
-		for index, key in keys do
-			lines[index] = httpservice:JSONEncode(key) .. ":" .. httpservice:JSONEncode(values[key])
+	-- the text in a code, or nil when it's damaged
+	local function unpackcode(code)
+		local _, last = string.find(code, library.invite, 1, true)
+		local packed = string.gsub(string.sub(code, (last or 0) + 1), "%s", "") -- chats can break it up in lines
+		if packed == "" or string.find(packed, "[^%w+/=]") then
+			return nil
 		end
-		return library.invite .. "\n\n{\n" .. table.concat(lines, ",\n") .. "\n}"
+		local isread, text = pcall(function()
+			local data = encoder:Base64Decode(buffer.fromstring(packed))
+			if encoder:GetDecompressedBufferSize(data, zstd) > longestcode then
+				return nil
+			end
+			return buffer.tostring(encoder:DecompressBuffer(data, zstd))
+		end)
+		return isread and text or nil
 	end
 
 	local function readcode(kind, code)
-		local text = string.match(code, "{.*}")
 		if not string.find(code, "%S") then
 			return nil, "paste a code first"
-		elseif not text then
-			local isstart = string.find(code, "{", 1, true)
-			return nil, isstart and "a part of the code is missing" or "that isn't a " .. kind .. " code"
+		end
+		-- older codes are the text itself
+		local isold = string.find(code, "{", 1, true) ~= nil
+		local text = isold and string.match(code, "{.*}") or not isold and unpackcode(code)
+		if not text then
+			local isours = isold or string.find(code, library.invite, 1, true) or string.find(code, "KLUv/", 1, true)
+			return nil, isours and "a part of the code is missing" or "that isn't a " .. kind .. " code"
 		end
 		local isread, values = pcall(httpservice.JSONDecode, httpservice, text)
 		if not isread or type(values) ~= "table" then
@@ -8311,9 +8357,41 @@ do
 		return values
 	end
 
+	-- options that are at their default are left out of a code, importing it puts those back to it
+	-- extensions aren't, someone else can have other ones
+	local function getdefault(flag)
+		return not string.find(flag, "^extensions/") and library.defaults[flag] or nil
+	end
+
+	local function getchangedvalues()
+		library.readdefaults()
+		local values = getconfigvalues()
+		for flag, option in library.options do
+			local default = getdefault(flag)
+			if default and httpservice:JSONEncode(option:getsaved()) == default then
+				values[flag] = nil
+			end
+		end
+		values.changesof = game.GameId
+		return values
+	end
+
+	local function adddefaults(values)
+		library.readdefaults()
+		if values.changesof ~= game.GameId then
+			return -- an older code has everything, and one from another game says nothing about these
+		end
+		for flag in library.options do
+			local default = getdefault(flag)
+			if values[flag] == nil and default then
+				values[flag] = httpservice:JSONDecode(default)
+			end
+		end
+	end
+
 	-- returns everything that would be in a config or theme as text to share
 	function library:exportconfig()
-		return createcode("config", getconfigvalues())
+		return createcode("config", getchangedvalues())
 	end
 
 	function library:exporttheme()
@@ -8326,6 +8404,7 @@ do
 		if not values then
 			return false, reason
 		end
+		adddefaults(values)
 		return true, "loaded " .. applyconfig(values) .. " options"
 	end
 
@@ -10305,6 +10384,7 @@ function library:unload()
 	table.clear(library.scrolls)
 	table.clear(library.shines)
 	table.clear(library.options)
+	table.clear(library.defaults)
 	table.clear(library.entries)
 	table.clear(library.buildlabels)
 	table.clear(library.riskylabels)
