@@ -241,6 +241,7 @@ cosmetics:section("your own", "right"):shader({
 -- the ui settings subtab of the configs tab gets a toggle for each of them by itself
 library:watermark({ title = "spectral", accenttitle = "scripts" })
 library:hotkeylist()
+library:indicator({ title = "spectral", accenttitle = "scripts" })
 -- the real map from above, up is always north and only your arrow turns
 library:radar({ size = 200, range = 150 })
 

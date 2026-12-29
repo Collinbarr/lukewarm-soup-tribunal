@@ -30,7 +30,7 @@ local library = {
 	togglekey = Enum.KeyCode.RightControl,
 	builds = { "developer", "free", "premium" }, -- what the build in the top right can be
 	build = "developer", -- change it with setbuild
-	uid = "0", -- who runs the script, next to the build, change it with setuid
+	uid = "0", -- who runs the script, change it with setuid
 	infolabels = {}, -- functions that show the new uid and build when they change
 	overlays = {},
 	notifications = {}, -- the ones on the screen, oldest first
@@ -6348,7 +6348,7 @@ function library:setbuild(build)
 	return true
 end
 
--- changes the uid in the menu and the watermark, anything that isn't a whole number makes it 0
+-- changes the uid in the watermark, anything that isn't a whole number makes it 0
 -- it's text because long ones, like the ids of discord, don't fit in a number
 function library:setuid(uid)
 	local text = type(uid) == "number" and string.format("%d", uid) or tostring(uid)
@@ -6358,7 +6358,7 @@ function library:setuid(uid)
 	end
 end
 
--- shows "uid : 0 / build : developer" on a label and keeps it up to date, names are the ones it has
+-- shows "build : developer" or "uid : 0" on a label and keeps it up to date, names are the ones it has
 function library.addinfolabel(label, names)
 	label.RichText = true
 	local function update()
@@ -6563,6 +6563,7 @@ do
 		return {
 			x = self.position.X,
 			y = self.position.Y,
+			under = self.ismiddle and self.position.Y - math.floor(self.viewport.Y / 2) or nil,
 			right = self.anchor == 1 and right or nil,
 			middle = self.anchor == 0.5 or nil,
 		}
@@ -6576,14 +6577,31 @@ do
 		elseif right then
 			x = space - right
 		end
-		self:setposition(x, tonumber(saved.y) or 0)
+		local under = self.ismiddle and tonumber(saved.under)
+		local middle = math.floor(workspace.CurrentCamera.ViewportSize.Y / 2)
+		self:setposition(x, under and middle + under or tonumber(saved.y) or 0)
 	end
 
 	-- a small panel that stays on the screen when the ui is closed, it can be dragged while the ui is open
-	local function createoverlay(name, position, width, height, parts)
+	-- a bare one has no box around it, only what's put in it is seen
+	local function createoverlay(name, position, width, height, parts, isbare)
 		local size = Vector2.new(width, height)
-		local gui, frame, surface =
-			createpanel(overlayorder, Vector2.zero, size, sectionshinewidth, sectionshineglow, "overlays")
+		local gui, frame, surface
+		if isbare then
+			gui = creategui(overlayorder)
+			gui.Enabled = false
+			frame = create("Frame", {
+				Name = "window",
+				Active = true,
+				BackgroundTransparency = 1,
+				Size = UDim2.fromOffset(width, height),
+				Parent = gui,
+			})
+			surface = frame
+		else
+			gui, frame, surface =
+				createpanel(overlayorder, Vector2.zero, size, sectionshinewidth, sectionshineglow, "overlays")
+		end
 
 		local function createholder(class)
 			return create(class, {
@@ -6595,9 +6613,9 @@ do
 			})
 		end
 
-		local content = createlayer(surface, "surface", 0, accentheight, 0, 0)
+		local content = createlayer(surface, "surface", 0, isbare and 0 or accentheight, 0, 0)
 		content.BackgroundTransparency = 1
-		content.ClipsDescendants = true
+		content.ClipsDescendants = not isbare
 
 		local overlay = setmetatable({
 			name = name,
@@ -6656,8 +6674,9 @@ do
 	-- stays at the same distance from the closest side when the game window is resized
 	connect(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), function()
 		for _, overlay in library.overlays do
-			local change = workspace.CurrentCamera.ViewportSize.X - overlay.viewport.X
-			overlay:setposition(overlay.position.X + change * overlay.anchor, overlay.position.Y)
+			local change = workspace.CurrentCamera.ViewportSize - overlay.viewport
+			local y = overlay.position.Y + (overlay.ismiddle and change.Y / 2 or 0)
+			overlay:setposition(overlay.position.X + change.X * overlay.anchor, y)
 		end
 	end)
 
@@ -6725,7 +6744,7 @@ do
 			})
 			local slash = createlabel(frame, "/", "textdim")
 			slash.Name = "slash"
-			slash.Position = UDim2.fromOffset(-watermarkgap, 0)
+			slash.Position = UDim2.fromOffset(-watermarkgap, -1)
 			slash.Size = UDim2.new(0, watermarkgap, 1, 0)
 			slash.TextXAlignment = Enum.TextXAlignment.Center
 
@@ -6967,6 +6986,219 @@ do
 
 		hotkeyhooks[#hotkeyhooks + 1] = overlay.update
 		overlay.update()
+		updatevisibility()
+		return overlay
+	end
+
+	-- the script's name under the crosshair, with the accent color flowing through it, a glow and little stars around it
+	-- the hotkeys that are active are listed under it. options are title and accenttitle
+	function library:indicator(options)
+		options = options or {}
+		local viewport = workspace.CurrentCamera.ViewportSize
+		local margin, titleheight, lineheight = 24, 18, 14 -- the margin is where the stars are
+		local white, steps, starcount = Color3.new(1, 1, 1), 60, 9
+		local height = titleheight + margin
+		local position = Vector2.new((viewport.X - 200) / 2, math.floor(viewport.Y / 2) + 20)
+		local overlay = createoverlay("indicator", position, 200, height, { "glow", "stars", "hotkeys" }, true)
+		overlay.ismiddle = true -- it stays at the same distance from the crosshair
+		overlay.animation, overlay.speed = "flow", 100
+
+		local title = createlabel(overlay.content, (options.title or "spectral") .. (options.accenttitle or "scripts"), white)
+		title.Name = "title"
+		title.FontFace = library.boldfont
+		title.ZIndex = 3
+
+		-- the glow is made of wide and faint outlines on top of each other, roblox's shadows are too weak for it
+		local glows, gradients = {}, { create("UIGradient", { Parent = title }) }
+		for thickness, strength in { [2] = 0.25, [3] = 0.2, [5] = 0.14, [7] = 0.1, [9] = 0.06 } do
+			local copy = create("TextLabel", {
+				Name = "glow",
+				BackgroundTransparency = 1,
+				FontFace = library.boldfont,
+				Text = title.Text,
+				TextSize = textsize,
+				TextTransparency = 1,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				Parent = overlay.content,
+			})
+			local stroke = create("UIStroke", { Color = white, Thickness = thickness, Parent = copy })
+			glows[#glows + 1] = { label = copy, stroke = stroke, strength = strength }
+			gradients[#gradients + 1] = create("UIGradient", { Parent = stroke })
+		end
+
+		-- one round goes through the accent bar's colors, or the accent, a color next to it and a light one
+		local colors, shown = {}, nil
+		local function getcolors(step)
+			if not colors[step] then
+				local accent = library.theme.accent
+				local hue, saturation, value = accent:ToHSV()
+				local beside = Color3.fromHSV((hue + 0.13) % 1, saturation, math.max(value, 0.9))
+				local palette = library.barcolors or { accent, beside, accent:Lerp(white, 0.8) }
+				local points = {}
+				for index = 0, 12 do
+					local place = (index / 12 - step / steps) % 1 * #palette
+					local first = math.floor(place)
+					local share = (1 - math.cos((place - first) * math.pi)) / 2
+					local color = palette[first % #palette + 1]:Lerp(palette[(first + 1) % #palette + 1], share)
+					points[index + 1] = ColorSequenceKeypoint.new(index / 12, color)
+				end
+				colors[step] = ColorSequence.new(points)
+			end
+			return colors[step]
+		end
+		local colorsfrom
+		themehooks[#themehooks + 1] = function()
+			table.clear(colors)
+			shown = nil
+		end
+
+		local stars = {}
+		for index = 1, starcount do
+			local star = { age = index / starcount, life = 1, x = 0, y = -100, bars = {} }
+			for side = 1, 2 do
+				star.bars[side] = create("Frame", {
+					Name = "star",
+					BackgroundTransparency = 1,
+					BorderSizePixel = 0,
+					ZIndex = 2,
+					Parent = overlay.content,
+				})
+			end
+			stars[index] = star
+		end
+
+		-- a star grows, shines and fades again, then it starts over somewhere else around the name
+		local function stepstar(star, delta, isvisible)
+			star.age = star.age + delta / star.life
+			if star.age >= 1 then
+				star.age, star.life = 0, 0.7 + math.random() * 0.9
+				star.x = math.random(margin - 14, overlay.size.X - margin + 14)
+				star.y = math.random() < 0.6 and math.random(2, 10) or math.random(titleheight + 6, titleheight + 13)
+				star.size = math.random(1, 3)
+				star.color = library.theme.accent:Lerp(white, math.random() * 0.9)
+			end
+
+			local light = isvisible and star.size and math.sin(star.age * math.pi) or 0
+			local reach = math.round((star.size or 0) * light)
+			for side, bar in star.bars do
+				bar.BackgroundTransparency = 1 - light
+				if light > 0 then
+					local long, thin = reach * 2 + 1, side == 1
+					bar.BackgroundColor3 = star.color
+					bar.Position = UDim2.fromOffset(star.x - (thin and 0 or reach), star.y - (thin and reach or 0))
+					bar.Size = UDim2.fromOffset(thin and 1 or long, thin and long or 1)
+				end
+			end
+		end
+
+		local rows = {} -- by hotkey, made the first time it's shown
+		local function createrow(hotkey)
+			local label = createlabel(overlay.content, hotkey.name, "text")
+			label.Name = hotkey.name
+			label.FontFace = library.boldfont
+			label.Size = UDim2.new(1, 0, 0, lineheight)
+			label.TextXAlignment = Enum.TextXAlignment.Center
+			rows[hotkey] = { label = label, y = overlay:addspring(0), alpha = overlay:addspring(0, fadespeed) }
+			return rows[hotkey]
+		end
+
+		function overlay.update()
+			local width = math.ceil(title.TextBounds.X)
+			title.Position = UDim2.fromOffset(margin, margin / 2)
+			title.Size = UDim2.fromOffset(width, titleheight)
+			for _, glow in glows do
+				glow.label.Position, glow.label.Size = title.Position, title.Size
+			end
+			overlay:setgoal(overlay.width, width + margin * 2)
+
+			local isshowing, count = {}, 0
+			for _, hotkey in table.find(overlay.parts, "hotkeys") and hotkeys or {} do
+				if hotkey.active and (hotkey.key ~= nil or hotkey.mode == "always") then
+					local row = rows[hotkey] or createrow(hotkey)
+					local y = margin / 2 + titleheight + count * lineheight
+					if row.alpha.value == 0 then
+						snapspring(row.y, y + 6) -- slides up into its place
+					end
+					overlay:setgoal(row.y, y)
+					isshowing[hotkey] = true
+					count = count + 1
+				end
+			end
+			for hotkey, row in rows do
+				overlay:setgoal(row.alpha, isshowing[hotkey] and 1 or 0)
+			end
+			overlay:setgoal(overlay.height, height + count * lineheight)
+		end
+
+		function overlay.draw()
+			for _, row in rows do
+				row.label.Visible = row.alpha.value > 0.01
+				row.label.Position = UDim2.fromOffset(0, math.round(row.y.value))
+				setlabelalpha(row.label, row.alpha.value)
+			end
+		end
+
+		function overlay.addoptions(settings)
+			settings:dropdown({
+				name = "animation",
+				items = { "flow", "pulse", "none" },
+				default = overlay.animation,
+				callback = function(animation)
+					overlay.animation = animation or overlay.animation
+				end,
+			})
+			settings:slider({
+				name = "speed",
+				min = 10,
+				max = 300,
+				step = 10,
+				default = overlay.speed,
+				suffix = "%",
+				callback = function(speed)
+					overlay.speed = speed
+				end,
+			})
+		end
+
+		local clock, waited = 0, 0
+		connect(runservice.RenderStepped, function(delta)
+			waited = waited + delta
+			if waited < 1 / 61 or not overlay.gui.Enabled then
+				return
+			end
+			clock = clock + waited * overlay.speed / 100
+
+			if colorsfrom ~= library.barcolors then
+				colorsfrom = library.barcolors
+				table.clear(colors)
+				shown = nil
+			end
+			local step = overlay.animation == "flow" and math.floor(clock * steps / 2.5) % steps or 0
+			if shown ~= step then
+				shown = step
+				for _, gradient in gradients do
+					gradient.Color = getcolors(step)
+				end
+			end
+
+			local wave = overlay.animation == "none" and 1 or (1 - math.cos(clock * 2.4)) / 2
+			title.TextTransparency = overlay.animation == "pulse" and 0.5 - wave * 0.5 or 0
+			local light = table.find(overlay.parts, "glow") and 0.55 + wave * 0.45 or 0
+			for _, glow in glows do
+				glow.stroke.Transparency = 1 - glow.strength * light
+			end
+			local hasstars = table.find(overlay.parts, "stars") ~= nil
+			for _, star in stars do
+				stepstar(star, waited, hasstars)
+			end
+			waited = 0
+		end)
+
+		library.onbounds(title, overlay.update)
+		hotkeyhooks[#hotkeyhooks + 1] = overlay.update
+		overlay.update()
+		overlay:step(0)
+		overlay:setposition((viewport.X - overlay.size.X) / 2, position.Y)
 		updatevisibility()
 		return overlay
 	end
@@ -8397,7 +8629,7 @@ function library:window(options)
 	title.Size = UDim2.fromOffset(0, header)
 	createtextshine(title, firsthalf .. secondhalf)
 
-	-- the uid and build on the right, they're cut off when a small window has no space for them beside the title
+	-- the build on the right, it's cut off when a small window has no space for it beside the title
 	local info = createlabel(surface, "", "textdim")
 	info.Name = "info"
 	info.TextTruncate = Enum.TextTruncate.AtEnd
@@ -8413,7 +8645,7 @@ function library:window(options)
 	setaccenttext(title, firsthalf, secondhalf)
 	placeinfo()
 	library:setbuild(options.build)
-	library.addinfolabel(info, { "uid", "build" })
+	library.addinfolabel(info, { "build" })
 
 	local panel = createlayer(surface, "border", edge, accentheight + header, edge, edge)
 	local background = createlayer(createlayer(panel, "outline", 1), "surface", 1)
@@ -8447,8 +8679,10 @@ function library:window(options)
 	coverpattern.ImageTransparency = 1
 
 	-- popups that aren't shown wait in here, and pages while the window moves, see library.placepage
+	-- it's off the screen, because roblox still draws what's put in something hidden for one more frame
 	local storage = create("Frame", {
 		Name = "storage",
+		Position = UDim2.fromScale(-2, 0),
 		Size = UDim2.fromOffset(pageholder.AbsoluteSize.X, pageholder.AbsoluteSize.Y),
 		Visible = false,
 		Parent = creategui(windoworder),
@@ -10652,8 +10886,9 @@ end
 			BackgroundTransparency = 1,
 			ClipsDescendants = true,
 			Size = UDim2.fromScale(1, 1),
+			Visible = false,
 			ZIndex = 2,
-			Parent = self.panel.window.storage,
+			Parent = self.panel.well,
 		})
 		self.camera = create("Camera", { FieldOfView = fieldofview, Parent = self.field })
 		self.view = createviewport(self, 1)
@@ -10859,14 +11094,14 @@ end
 		if self.model and not shown.body then
 			shown:build(self.model:Clone())
 		end
-		if self.shown ~= shown or shown.field and shown.field.Parent ~= self.well then
-			if self.shown and self.shown.field then
-				self.shown.field.Parent = self.window.storage
-			end
+		-- all of them stay in the panel, so switching only shows another one
+		if self.shown ~= shown then
 			self.shown = shown
 			self.subtitle.Text = shown.title
-			if shown.field then
-				shown.field.Parent = self.well
+		end
+		for _, preview in self.previews do
+			if preview.field then
+				preview.field.Visible = preview == shown
 			end
 		end
 		if shown.body then
