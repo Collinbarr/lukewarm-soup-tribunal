@@ -6558,6 +6558,46 @@ do
 		end
 	end
 
+	-- a toggle for it with its options behind the dots, the ui settings have one unless a script puts it somewhere else
+	function overlayclass:addtoggle(section, name)
+		self.hastoggle = true
+		local toggle = section:toggle({
+			name = name or self.name,
+			default = self.enabled,
+			callback = function(value)
+				self:setvisible(value)
+			end,
+		})
+		if self.addcolors then
+			self.addcolors(toggle)
+		end
+
+		local settings = toggle:settings()
+		settings:dropdown({
+			name = "shows",
+			items = self.allparts,
+			default = self.parts,
+			multi = true,
+			callback = function(parts)
+				self:setparts(parts)
+			end,
+		})
+		if self.addoptions then
+			self.addoptions(settings)
+		end
+		settings:slider({
+			name = "opacity",
+			min = 10,
+			max = 100,
+			default = self.opacity,
+			suffix = "%",
+			callback = function(value)
+				self:setopacity(value)
+			end,
+		})
+		return toggle
+	end
+
 	-- saves the side it's on too, so it fits with any width or screen
 	function overlayclass:getsaved()
 		local right = self.viewport.X - self.position.X - self.size.X
@@ -7005,9 +7045,9 @@ do
 		return Font.new(getcustomasset(path))
 	end
 
-	-- the script's name under the crosshair in the accent color, with white light running through it
+	-- the script's name under the crosshair in a color of its own, with light running through it
 	-- letters hop when the light gets to them and it leaves sparks behind. the hotkeys that are active are listed under it
-	-- options are title and accenttitle
+	-- options are title, accenttitle, color and light, which is the color of the light
 	function library:indicator(options)
 		options = options or {}
 		local isloaded, pixelfont = pcall(loadpixelfont)
@@ -7023,6 +7063,7 @@ do
 		local overlay = createoverlay("indicator", position, 200, 40, { "sparks", "hotkeys" }, true)
 		overlay.ismiddle = true -- it stays at the same distance from the crosshair
 		overlay.animation, overlay.speed = "flow", 100
+		overlay.color, overlay.light = options.color or Color3.fromRGB(157, 157, 255), options.light or white
 
 		local clock, age = 0, 0 -- age is how long it has been on the screen
 		local width, height = 0, 9 -- of the name
@@ -7070,17 +7111,17 @@ do
 			return animation == "pulse" and 0.4 - 0.4 * math.cos(moment / periods.pulse * math.pi * 2) or 0, 0
 		end
 
-		-- every moment is only mixed once until the theme changes
+		-- every moment is only mixed once until a color changes
 		local moments = {}
 		local function getmoment()
 			local index = math.floor(clock % periods[overlay.animation] * 60)
 			local moment = moments[index]
 			if not moment then
-				local accent, time = library.theme.accent, index / 60
+				local time = index / 60
 				moment = { colors = {}, hops = {}, head = gethead(time) }
 				for letter, item in letters do
 					local light, hop = getlight(item.middle, time)
-					moment.colors[letter] = accent:Lerp(white, light)
+					moment.colors[letter] = overlay.color:Lerp(overlay.light, light)
 					moment.hops[letter] = math.round(hop * 2)
 				end
 				moments[index] = moment
@@ -7090,9 +7131,13 @@ do
 		local function forget()
 			table.clear(moments)
 		end
-		themehooks[#themehooks + 1] = forget
 
-		-- sparks fly off the light and go from white to the accent while they fade
+		function overlay:setcolors(color, light)
+			self.color, self.light = color or self.color, light or self.light
+			forget()
+		end
+
+		-- sparks fly off the light and go from its color to the name's while they fade
 		local sparks, sparkwait = {}, 0
 		for index = 1, 26 do
 			sparks[index] = {
@@ -7127,20 +7172,20 @@ do
 					spark.x = spark.x + spark.speedx * slow * delta
 					spark.y = spark.y + spark.speedy * slow * delta
 					spark.frame.Position = UDim2.fromOffset(math.round(spark.x), math.round(spark.y))
-					spark.frame.BackgroundColor3 = white:Lerp(library.theme.accent, spark.age)
+					spark.frame.BackgroundColor3 = overlay.light:Lerp(overlay.color, spark.age)
 					spark.frame.BackgroundTransparency = spark.age * spark.age
 				end
 			end
 		end
 
-		-- the letters drop in one after the other when it's shown, white first
+		-- the letters drop in one after the other when it's shown, in the light's color first
 		local function stepletters(moment)
 			for index, letter in letters do
 				local share = math.clamp((age - index * 0.04) / 0.3, 0, 1)
 				local rest = (1 - share) ^ 3
 				local color, y = moment.colors[index], margin / 2 - moment.hops[index] - math.round(rest * 8)
 				if share < 1 then
-					color = color:Lerp(white, 1 - share)
+					color = color:Lerp(overlay.light, 1 - share)
 				end
 				if letter.y ~= y or letter.shownx ~= letter.x then
 					letter.y, letter.shownx = y, letter.x
@@ -7202,14 +7247,28 @@ do
 			overlay:setgoal(overlay.height, under + count * lineheight + 6)
 		end
 
-		-- a hotkey starts in the accent color and turns white
+		-- a hotkey starts in the name's color and turns white
 		function overlay.draw()
 			for _, row in rows do
 				local alpha = row.alpha.value
 				row.label.Visible = alpha > 0.01
 				row.label.Position = UDim2.fromOffset(0, math.round(row.y.value))
-				row.label.TextColor3 = library.theme.accent:Lerp(white, math.clamp(alpha, 0, 1) ^ 3)
+				row.label.TextColor3 = overlay.color:Lerp(white, math.clamp(alpha, 0, 1) ^ 3)
 				setlabelalpha(row.label, alpha)
+			end
+		end
+
+		function overlay.addcolors(toggle)
+			for _, key in { "color", "light" } do
+				toggle:colorpicker({
+					name = key,
+					default = overlay[key],
+					alpha = false,
+					callback = function(value)
+						overlay[key] = value
+						forget()
+					end,
+				})
 			end
 		end
 
@@ -9499,41 +9558,9 @@ do
 	local function addoverlays(section, names)
 		for _, overlay in library.overlays do
 			local name = overlay.name == "hotkeys" and "hotkey list" or overlay.name
-			if overlay.ispanel or overlay == library.mobile or names[name] then
-				continue
+			if not (overlay.ispanel or overlay.hastoggle or overlay == library.mobile or names[name]) then
+				overlay:addtoggle(section, name)
 			end
-
-			local settings = section
-				:toggle({
-					name = name,
-					default = overlay.enabled,
-					callback = function(value)
-						overlay:setvisible(value)
-					end,
-				})
-				:settings()
-			settings:dropdown({
-				name = "shows",
-				items = overlay.allparts,
-				default = overlay.parts,
-				multi = true,
-				callback = function(parts)
-					overlay:setparts(parts)
-				end,
-			})
-			if overlay.addoptions then
-				overlay.addoptions(settings)
-			end
-			settings:slider({
-				name = "opacity",
-				min = 10,
-				max = 100,
-				default = overlay.opacity,
-				suffix = "%",
-				callback = function(value)
-					overlay:setopacity(value)
-				end,
-			})
 		end
 
 		local settings = section
