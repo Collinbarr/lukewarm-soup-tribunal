@@ -7505,7 +7505,7 @@ do
 			local label = createtext("status", "")
 			label.Size = UDim2.new(1, 0, 0, lineheight)
 			label.TextXAlignment = Enum.TextXAlignment.Center
-			statusrows[name] = { label = label, y = overlay:addspring(0), alpha = overlay:addspring(0, fadespeed) }
+			statusrows[name] = { label = label, x = overlay:addspring(0), y = overlay:addspring(0), alpha = overlay:addspring(0, fadespeed) }
 			return statusrows[name]
 		end
 
@@ -7530,6 +7530,14 @@ do
 			self.update()
 		end
 
+		-- where a line comes from and goes back to, away from its place
+		local lineways = { up = { 0, 6 }, down = { 0, -8 }, left = { -36, 0 }, right = { 36, 0 }, sides = { 36, 0 }, fade = { 0, 0 } }
+		overlay.lines = "up"
+		local function getaway(index)
+			local way = lineways[overlay.lines]
+			return overlay.lines == "sides" and index % 2 == 0 and -way[1] or way[1], way[2]
+		end
+
 		function overlay.update()
 			width = 0
 			for _, letter in letters do
@@ -7550,14 +7558,25 @@ do
 			for _, line in table.find(overlay.parts, "status") and status or {} do
 				local row, y = statusrows[line.name], under + count * lineheight
 				if row.alpha.value == 0 then
-					snapspring(row.y, y + 6) -- slides up into its place
+					row.index = count
+					local awayx, awayy = getaway(count)
+					snapspring(row.x, awayx)
+					snapspring(row.y, y + awayy)
 				end
+				row.isshown = true
+				overlay:setgoal(row.x, 0)
 				overlay:setgoal(row.y, y)
 				isshown[line.name] = true
 				count = count + 1
 			end
 			for name, row in statusrows do
 				overlay:setgoal(row.alpha, isshown[name] and 1 or 0)
+				if row.isshown and not isshown[name] then
+					row.isshown = false
+					local awayx, awayy = getaway(row.index)
+					overlay:setgoal(row.x, awayx)
+					overlay:setgoal(row.y, row.y.goal + awayy)
+				end
 			end
 			overlay:setgoal(overlay.height, under + count * lineheight + 6)
 		end
@@ -7567,7 +7586,7 @@ do
 			for _, row in statusrows do
 				local alpha = row.alpha.value
 				row.label.Visible = alpha > 0.01
-				row.label.Position = UDim2.fromOffset(0, math.round(row.y.value))
+				row.label.Position = UDim2.fromOffset(math.round(row.x.value), math.round(row.y.value))
 				row.label.TextColor3 = overlay.color:Lerp(white, math.clamp(alpha, 0, 1) ^ 3)
 				setlabelalpha(row.label, alpha)
 			end
@@ -7607,6 +7626,15 @@ do
 				suffix = "%",
 				callback = function(speed)
 					overlay.speed = speed
+				end,
+			})
+			settings:dropdown({
+				name = "lines slide",
+				items = { "up", "down", "left", "right", "sides", "fade" },
+				default = overlay.lines,
+				tooltip = "how the lines under the name come and go",
+				callback = function(way)
+					overlay.lines = way or overlay.lines
 				end,
 			})
 		end
