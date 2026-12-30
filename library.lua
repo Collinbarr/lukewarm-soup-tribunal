@@ -9458,9 +9458,36 @@ do
 		return values
 	end
 
+	local moves = {}
+
+	-- options that were moved to another place in the menu keep what older configs saved for them
+	-- the names are how their flags start, like library:movedoptions("cosmetics/general/", "utilities/general/")
+	function library:movedoptions(from, to)
+		moves[#moves + 1] = { from = from, to = to }
+	end
+
+	local function addmoved(values)
+		if #moves == 0 then
+			return values
+		end
+		values = table.clone(values)
+		for flag, value in table.clone(values) do
+			for _, move in moves do
+				if string.sub(flag, 1, #move.from) == move.from then
+					local new = move.to .. string.sub(flag, #move.from + 1)
+					if values[new] == nil then
+						values[new] = value
+					end
+				end
+			end
+		end
+		return values
+	end
+
 	-- gives options their values, canload can leave some out, returns how many got one
 	local function setvalues(values, canload)
 		library.readdefaults()
+		values = addmoved(values)
 		local count = 0
 		library.isloading = true -- callbacks can check it
 		for flag, option in table.clone(library.options) do
