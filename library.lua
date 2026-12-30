@@ -7499,25 +7499,33 @@ do
 			end
 		end
 
-		-- one line under the name, a script says what it reads with overlay:setstatus
-		local status, statusrow = nil, nil
-		local function createrow()
+		-- lines under the name, a script says what they read with overlay:setstatus
+		local status, statusrows = {}, {}
+		local function createrow(name)
 			local label = createtext("status", "")
 			label.Size = UDim2.new(1, 0, 0, lineheight)
 			label.TextXAlignment = Enum.TextXAlignment.Center
-			statusrow = { label = label, y = overlay:addspring(0), alpha = overlay:addspring(0, fadespeed) }
-			return statusrow
+			statusrows[name] = { label = label, y = overlay:addspring(0), alpha = overlay:addspring(0, fadespeed) }
+			return statusrows[name]
 		end
 
-		-- nothing takes the line away again
-		function overlay:setstatus(text)
-			text = text ~= "" and text or nil
-			if status == text then
+		-- a text, or a list of { name, text } for more lines. a line with the same name stays the same one, so it slides
+		-- when others come and go. nothing takes them away again
+		function overlay:setstatus(lines)
+			if type(lines) ~= "table" then
+				lines = lines ~= nil and lines ~= "" and { { name = "status", text = lines } } or {}
+			end
+			local ischanged = #lines ~= #status
+			for index, line in lines do
+				local before = status[index]
+				ischanged = ischanged or before.name ~= line.name or before.text ~= line.text
+			end
+			if not ischanged then
 				return
 			end
-			status = text
-			if text then
-				(statusrow or createrow()).label.Text = text
+			status = lines
+			for _, line in lines do
+				(statusrows[line.name] or createrow(line.name)).label.Text = line.text
 			end
 			self.update()
 		end
@@ -7538,26 +7546,25 @@ do
 			overlay:setgoal(overlay.width, width + margin * 2)
 			local under = margin / 2 + height + 3
 
-			local isshown = status ~= nil and table.find(overlay.parts, "status") ~= nil
-			local count = 0
-			if isshown then
-				local row = statusrow or createrow()
+			local count, isshown = 0, {}
+			for _, line in table.find(overlay.parts, "status") and status or {} do
+				local row, y = statusrows[line.name], under + count * lineheight
 				if row.alpha.value == 0 then
-					snapspring(row.y, under + 6) -- slides up into its place
+					snapspring(row.y, y + 6) -- slides up into its place
 				end
-				overlay:setgoal(row.y, under)
-				count = 1
+				overlay:setgoal(row.y, y)
+				isshown[line.name] = true
+				count = count + 1
 			end
-			if statusrow then
-				overlay:setgoal(statusrow.alpha, isshown and 1 or 0)
+			for name, row in statusrows do
+				overlay:setgoal(row.alpha, isshown[name] and 1 or 0)
 			end
 			overlay:setgoal(overlay.height, under + count * lineheight + 6)
 		end
 
-		-- the status starts in the name's color and turns white
+		-- the lines start in the name's color and turn white
 		function overlay.draw()
-			local row = statusrow
-			if row then
+			for _, row in statusrows do
 				local alpha = row.alpha.value
 				row.label.Visible = alpha > 0.01
 				row.label.Position = UDim2.fromOffset(0, math.round(row.y.value))
